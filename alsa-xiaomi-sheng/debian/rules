@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_install:
+	mkdir -p debian/alsa-xiaomi-sheng/usr/share/alsa/ucm2/Xiaomi/sheng
+	cp -a usr/share/alsa/ucm2/Xiaomi/sheng/* debian/alsa-xiaomi-sheng/usr/share/alsa/ucm2/Xiaomi/sheng/
+	install -d debian/alsa-xiaomi-sheng/usr/share/alsa/ucm2/conf.d/sm8550
+	cp -a usr/share/alsa/ucm2/conf.d/sm8550/Xiaomi-Pad6SPro.conf \
+		debian/alsa-xiaomi-sheng/usr/share/alsa/ucm2/conf.d/sm8550/
+	install -Dm644 etc/modprobe.d/99-sheng-alsa-no-snd-seq.conf \
+		debian/alsa-xiaomi-sheng/etc/modprobe.d/99-sheng-alsa-no-snd-seq.conf

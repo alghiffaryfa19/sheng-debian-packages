@@ -1,0 +1,28 @@
+#!/bin/sh
+set -e
+
+SUPPORT_UNITS="mnt-persist.mount sheng-wlan.service bootmac-fix-bluetooth.service sheng-suspend-tuning.service sheng-devauth.service xiaomi-charger-mode.service xiaomi-sheng-thp.service xiaomi-sheng-keyboard-helper-angle.service"
+
+if [ "$1" = "configure" ]; then
+    if [ ! -e /var/lib/kbd-backlight/brightness ] && [ -r /etc/kbd-backlight ]; then
+        value=$(cat /etc/kbd-backlight)
+        case "$value" in
+            ''|*[!0-9]*) ;;
+            *) if [ "$value" -le 100 ] 2>/dev/null; then
+                   echo "$value" > /var/lib/kbd-backlight/brightness
+               fi ;;
+        esac
+    fi
+
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl enable $SUPPORT_UNITS || true
+        systemctl --global enable kbd-backlight-sync.service || true
+    fi
+
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload || true
+        udevadm trigger --subsystem-match=block --action=change || true
+    fi
+fi
+
+#DEBHELPER#

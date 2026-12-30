@@ -1,0 +1,6 @@
+sheng-sensors (20240917-5) unstable; urgency=medium
+
+  * Initial Debian package ported from sheng-fedora-packages.
+  * Allow both sudo and wheel groups in 49-iio-sensor-proxy.rules.
+
+ -- Sheng Packaging <packaging@sheng.local>  Wed, 30 Dec 2026 12:00:00 +0700

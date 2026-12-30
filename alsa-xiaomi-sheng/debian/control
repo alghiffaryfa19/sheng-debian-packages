@@ -1,0 +1,16 @@
+Source: alsa-xiaomi-sheng
+Section: sound
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://github.com/map220v/alsa-ucm-conf
+
+Package: alsa-xiaomi-sheng
+Architecture: all
+Depends: alsa-ucm-conf, ${misc:Depends}
+Description: ALSA UCM configuration for Xiaomi Pad 6S Pro (sheng)
+ ALSA Use Case Manager configuration for Xiaomi Pad 6S Pro 12.4 (sheng).
+ Provides audio routing profiles for speakers, headphones, HDMI/DisplayPort,
+ and microphones via the Qualcomm SM8550 audio subsystem (WCD938X codec +
+ CS35L43 speaker amplifiers).

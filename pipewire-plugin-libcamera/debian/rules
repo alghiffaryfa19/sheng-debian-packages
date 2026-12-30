@@ -1,0 +1,27 @@
+#!/usr/bin/make -f
+DEB_HOST_MULTIARCH := $(shell dpkg-architecture -qDEB_HOST_MULTIARCH)
+CC ?= gcc
+CXX ?= g++
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	# Standalone SPA plugin build
+
+override_dh_auto_build:
+	SPA_INC="-Ispa/include -Ispa/include-private"; \
+	BUILD_FLAGS="-O2 -g -fPIC -D_REENTRANT -fno-strict-aliasing -fno-strict-overflow"; \
+	LIBCAMERA_CFLAGS=$$(pkg-config --cflags libcamera libdrm); \
+	$(CC) $$BUILD_FLAGS $$SPA_INC $$LIBCAMERA_CFLAGS \
+		-c spa/plugins/libcamera/libcamera.c -o libcamera.o; \
+	for src in libcamera-manager libcamera-device libcamera-source; do \
+		$(CXX) $$BUILD_FLAGS $$SPA_INC $$LIBCAMERA_CFLAGS \
+			-c spa/plugins/libcamera/$$src.cpp -o $$src.o; \
+	done; \
+	$(CXX) -shared -o libspa-libcamera.so libcamera.o libcamera-manager.o libcamera-device.o libcamera-source.o \
+		$$(pkg-config --libs libcamera libdrm) -lpthread
+
+override_dh_auto_install:
+	install -Dm755 libspa-libcamera.so \
+		debian/pipewire-plugin-libcamera/usr/lib/$(DEB_HOST_MULTIARCH)/spa-0.2/libcamera/libspa-libcamera.so

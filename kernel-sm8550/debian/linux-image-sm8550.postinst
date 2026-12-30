@@ -1,0 +1,45 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    KERNEL_RELEASE=$(ls -dt /usr/lib/modules/*/ 2>/dev/null | head -1 | sed 's#/$##; s#.*/##')
+    if [ -z "$KERNEL_RELEASE" ]; then
+        echo "CRITICAL: no kernel modules directory found" >&2
+        exit 1
+    fi
+    echo "linux-image-sm8550: configuring U-Boot boot for ${KERNEL_RELEASE}"
+
+    depmod -a "${KERNEL_RELEASE}"
+
+    mkdir -p /boot/sheng
+    cp -f "/boot/vmlinuz-${KERNEL_RELEASE}" /boot/sheng/vmlinuz
+    cp -f "/boot/sm8550-xiaomi-sheng-${KERNEL_RELEASE}.dtb" /boot/sheng/sheng.dtb
+    sync
+
+    if [ ! -f /boot/extlinux/extlinux.conf ]; then
+        mkdir -p /boot/extlinux
+        ROOT_SPEC=$(awk '!/^[[:space:]]*#/ && $2 == "/" { print $1; exit }' /etc/fstab 2>/dev/null || true)
+        if [ -z "$ROOT_SPEC" ]; then
+            ROOT_SPEC="PARTLABEL=linux"
+            echo "linux-image-sm8550: no root entry in /etc/fstab, falling back to root=$ROOT_SPEC" >&2
+        fi
+
+        cat > /boot/extlinux/extlinux.conf <<EOF
+timeout 3
+default sheng
+
+label sheng
+	menu label Debian (sheng)
+	kernel ../sheng/vmlinuz
+	fdt ../sheng/sheng.dtb
+	append root=$ROOT_SPEC rootwait rw console=tty0 systemd.gpt_auto=no cryptomgr.notests systemd.show_status=auto loglevel=3 udmabuf.size_limit_mb=256
+EOF
+        echo "linux-image-sm8550: created /boot/extlinux/extlinux.conf (root=$ROOT_SPEC)"
+    else
+        echo "linux-image-sm8550: extlinux.conf already present, left unchanged"
+    fi
+
+    echo "SUCCESS: U-Boot boot files synced for ${KERNEL_RELEASE}"
+fi
+
+#DEBHELPER#

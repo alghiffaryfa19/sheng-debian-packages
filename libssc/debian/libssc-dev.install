@@ -1,0 +1,5 @@
+usr/lib/*/libssc.so
+usr/include/libssc
+usr/lib/*/pkgconfig/libssc.pc
+usr/share/vala/vapi/libssc.vapi
+usr/share/vala/vapi/libssc.deps

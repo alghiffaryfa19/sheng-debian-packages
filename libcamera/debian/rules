@@ -1,0 +1,41 @@
+#!/usr/bin/make -f
+DEB_HOST_MULTIARCH := $(shell dpkg-architecture -qDEB_HOST_MULTIARCH)
+BUILD_DIR := obj-$(DEB_HOST_MULTIARCH)
+export DEB_CFLAGS_MAINT_APPEND = -Wno-deprecated-declarations
+export DEB_CXXFLAGS_MAINT_APPEND = -Wno-deprecated-declarations
+
+%:
+	dh $@ --buildsystem=meson --builddirectory=$(BUILD_DIR)
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		--libexecdir=/usr/libexec \
+		-Dv4l2=enabled \
+		-Dlc-compliance=disabled \
+		-Dlibunwind=disabled \
+		-Dtest=false \
+		-Ddocumentation=disabled \
+		-Drpi-awb-nn=disabled
+
+override_dh_auto_install:
+	dh_auto_install
+	install -Dm644 qcam.desktop debian/tmp/usr/share/applications/qcam.desktop
+	install -Dm644 qcam.metainfo.xml debian/tmp/usr/share/metainfo/qcam.metainfo.xml
+	install -Dm644 70-libcamera.rules debian/tmp/usr/lib/udev/rules.d/70-libcamera.rules
+	# Ensure v4l2-compat.so is located cleanly under /usr/libexec/libcamera
+	if [ -f debian/tmp/usr/lib/$(DEB_HOST_MULTIARCH)/libcamera/v4l2-compat.so ]; then \
+		install -d debian/tmp/usr/libexec/libcamera; \
+		mv debian/tmp/usr/lib/$(DEB_HOST_MULTIARCH)/libcamera/v4l2-compat.so \
+			debian/tmp/usr/libexec/libcamera/v4l2-compat.so; \
+	fi
+	# Move Python site-packages to Debian dist-packages if needed
+	if [ -d debian/tmp/usr/lib/python3/site-packages ] && [ ! -d debian/tmp/usr/lib/python3/dist-packages ]; then \
+		mv debian/tmp/usr/lib/python3/site-packages debian/tmp/usr/lib/python3/dist-packages; \
+	fi
+
+override_dh_strip:
+	dh_strip
+	# Re-sign IPA modules after stripping
+	src/ipa/ipa-sign-install.sh \
+		$(BUILD_DIR)/src/ipa-priv-key.pem \
+		debian/libcamera-ipa/usr/lib/$(DEB_HOST_MULTIARCH)/libcamera/ipa/ipa_*.so

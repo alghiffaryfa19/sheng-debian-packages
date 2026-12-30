@@ -1,0 +1,2 @@
+usr/lib/*/libcamera*.so.0.8*
+usr/lib/udev/rules.d/70-libcamera.rules

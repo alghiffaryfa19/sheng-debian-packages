@@ -1,0 +1,92 @@
+#!/usr/bin/make -f
+DEB_HOST_MULTIARCH := $(shell dpkg-architecture -qDEB_HOST_MULTIARCH)
+FP_BUILD := $(CURDIR)/_fp_build
+DESTDIR := $(CURDIR)/debian/xiaomi-sheng-fingerprint
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	sha256sum -c prebuilt/aarch64/SHA256SUMS
+
+override_dh_auto_build:
+	rm -rf "$(FP_BUILD)"
+	mkdir -p "$(FP_BUILD)/minkadaptor"
+	cd "$(FP_BUILD)/minkadaptor" && \
+		ar x "$(CURDIR)/prebuilt/aarch64/build-libs/libminkadaptor.a" && \
+		objcopy --redefine-sym recv_ioctl=mink_recv_ioctl \
+			--redefine-sym recv=mink_recv_svc \
+			--redefine-sym recv_skip=mink_recv_skip supplicant.c.o && \
+		objcopy --redefine-sym recv_ioctl=mink_recv_ioctl \
+			--redefine-sym recv=mink_recv_svc \
+			--redefine-sym recv_skip=mink_recv_skip syscall.S.o && \
+		ar rcs libminkadaptor-fixed.a mink_adaptor.c.o supplicant.c.o syscall.S.o
+	$${CC:-gcc} -O2 -DNDEBUG -Wall -Wextra -fPIC -shared -pthread \
+		-Wl,-soname,libfpc1553-qtee.so -Wl,-z,relro -Wl,-z,now \
+		-Ibackend/include -Ithird_party/mink/include -Ithird_party/QCBOR/inc \
+		-o "$(FP_BUILD)/libfpc1553-qtee.so" \
+		backend/src/fpc_qtee_client.c backend/src/fpc_protocol.c \
+		backend/src/fpc_db_store.c backend/src/fpc_index.c \
+		backend/src/gatekeeper_client.c backend/src/gatekeeper_identity.c \
+		backend/src/gatekeeper_protocol.c \
+		-Wl,--whole-archive \
+		prebuilt/aarch64/build-libs/librpmbservice.a \
+		prebuilt/aarch64/build-libs/libqcomtee.a \
+		prebuilt/aarch64/build-libs/libqcbor.a \
+		"$(FP_BUILD)/minkadaptor/libminkadaptor-fixed.a" \
+		-Wl,--no-whole-archive -lm
+	strip --strip-unneeded "$(FP_BUILD)/libfpc1553-qtee.so"
+	mkdir -p "$(FP_BUILD)/backend"
+	install -m 0644 "$(FP_BUILD)/libfpc1553-qtee.so" "$(FP_BUILD)/backend/"
+	install -m 0644 backend/include/*.h "$(FP_BUILD)/backend/"
+	mkdir -p "$(FP_BUILD)/src"
+	tar -xf libfprint-src.tar.gz -C "$(FP_BUILD)/src" --strip-components=1
+	cd "$(FP_BUILD)/src" && patch -p1 < "$(CURDIR)/patches/libfprint/0001-libfprint-add-fpc1553.patch"
+	install -d -m 0755 "$(FP_BUILD)/vendor/QCBOR-1.6/inc"
+	cp -R "$(CURDIR)/third_party/QCBOR/inc/." "$(FP_BUILD)/vendor/QCBOR-1.6/inc/"
+	meson setup "$(FP_BUILD)/build" "$(FP_BUILD)/src" \
+		--buildtype=release --strip \
+		--prefix=/usr --libdir=lib/xiaomi-sheng-fingerprint \
+		-Ddrivers=fpc1553 -Dfpc1553_backend_dir="$(FP_BUILD)/backend" \
+		-Dintrospection=false -Ddoc=false -Dinstalled-tests=false \
+		-Dgtk-examples=false -Dudev_rules=disabled -Dudev_hwdb=disabled
+	meson compile -C "$(FP_BUILD)/build"
+	patchelf --set-rpath '$$ORIGIN' "$(FP_BUILD)/build/libfprint/libfprint-2.so.2.0.0"
+
+override_dh_auto_install:
+	install -d -m 0755 "$(DESTDIR)/usr/lib/xiaomi-sheng-fingerprint"
+	install -d -m 0755 "$(DESTDIR)/usr/lib/$(DEB_HOST_MULTIARCH)/qtee-listeners"
+	install -d -m 0755 "$(DESTDIR)/usr/libexec"
+	install -m 0644 "$(FP_BUILD)/build/libfprint/libfprint-2.so.2.0.0" \
+		"$(DESTDIR)/usr/lib/xiaomi-sheng-fingerprint/"
+	ln -s libfprint-2.so.2.0.0 "$(DESTDIR)/usr/lib/xiaomi-sheng-fingerprint/libfprint-2.so.2"
+	ln -s libfprint-2.so.2 "$(DESTDIR)/usr/lib/xiaomi-sheng-fingerprint/libfprint-2.so"
+	install -m 0644 "$(FP_BUILD)/libfpc1553-qtee.so" \
+		"$(DESTDIR)/usr/lib/xiaomi-sheng-fingerprint/"
+	install -m 0755 prebuilt/aarch64/qteesupplicant "$(DESTDIR)/usr/libexec/"
+	install -m 0755 prebuilt/aarch64/sfs_config "$(DESTDIR)/usr/libexec/fpc-sfs-config"
+	for listener in prebuilt/aarch64/qtee-listeners/*.so.1.0.0; do \
+		name=$$(basename "$$listener"); \
+		base=$${name%.0.0}; \
+		unversioned=$${name%.1.0.0}; \
+		install -m 0644 "$$listener" "$(DESTDIR)/usr/lib/$(DEB_HOST_MULTIARCH)/qtee-listeners/$$name"; \
+		ln -s "$$name" "$(DESTDIR)/usr/lib/$(DEB_HOST_MULTIARCH)/qtee-listeners/$$base"; \
+		ln -s "$$name" "$(DESTDIR)/usr/lib/$(DEB_HOST_MULTIARCH)/qtee-listeners/$$unversioned"; \
+	done
+	install -Dm644 systemd/qteesupplicant.service \
+		"$(DESTDIR)/usr/lib/systemd/system/qteesupplicant.service"
+	install -Dm644 systemd/sfsconfig.service \
+		"$(DESTDIR)/usr/lib/systemd/system/sfsconfig.service"
+	install -Dm644 systemd/fprintd.service.d/10-xiaomi-sheng-fpc1553.conf \
+		"$(DESTDIR)/usr/lib/systemd/system/fprintd.service.d/10-xiaomi-sheng-fpc1553.conf"
+	install -Dm644 udev/99-qcomtee-fpc.rules \
+		"$(DESTDIR)/usr/lib/udev/rules.d/99-qcomtee-fpc.rules"
+
+override_dh_strip:
+	# Already stripped during build; do not touch prebuilt QTEE binaries
+
+override_dh_dwz:
+	# Do not run dwz on prebuilt QTEE binaries
+
+override_dh_shlibdeps:
+	dh_shlibdeps -l$(DESTDIR)/usr/lib/xiaomi-sheng-fingerprint:$(DESTDIR)/usr/lib/$(DEB_HOST_MULTIARCH)/qtee-listeners --dpkg-shlibdeps-params=--ignore-missing-info

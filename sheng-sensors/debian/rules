@@ -1,0 +1,10 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_install:
+	mkdir -p debian/sheng-sensors/usr
+	cp -a usr/* debian/sheng-sensors/usr/
+	install -Dm644 adsprpcd-sensorspd.service \
+		debian/sheng-sensors/usr/lib/systemd/system/adsprpcd-sensorspd.service
+	ln -s qcom debian/sheng-sensors/usr/share/hexagon-dsp

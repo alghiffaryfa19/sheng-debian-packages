@@ -1,0 +1,33 @@
+#!/usr/bin/make -f
+FW_DIR = debian/xiaomi-sheng-firmware/usr/lib/firmware
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	# Firmware binaries, nothing to compile
+
+override_dh_auto_install:
+	mkdir -p $(FW_DIR)/qcom
+	cp -a qcom/a740_sqe.fw qcom/gmu_gen70200.bin $(FW_DIR)/qcom/
+	mkdir -p $(FW_DIR)/qcom/sm8550/sheng
+	cp -a qcom/sm8550/sheng/* $(FW_DIR)/qcom/sm8550/sheng/
+	cp -a qcom/sm8550/Xiaomi-Pad6SPro-tplg.bin $(FW_DIR)/qcom/sm8550/
+	mkdir -p $(FW_DIR)/cirrus
+	cp -a cirrus/* $(FW_DIR)/cirrus/
+	mkdir -p $(FW_DIR)/novatek
+	cp -a novatek/* $(FW_DIR)/novatek/
+	mkdir -p $(FW_DIR)/nanosic
+	cp -a nanosic/* $(FW_DIR)/nanosic/
+	mkdir -p $(FW_DIR)/ath12k/WCN7850/hw2.0
+	cp -a ath12k/WCN7850/hw2.0/* $(FW_DIR)/ath12k/WCN7850/hw2.0/
+	mkdir -p $(FW_DIR)/qca
+	cp -a qca/* $(FW_DIR)/qca/
+	install -Dm644 fpcsheng.elf $(FW_DIR)/fpcsheng.elf
+	find $(FW_DIR) -type f -exec chmod 0644 {} +
+
+override_dh_strip:
+	# Do not strip firmware binaries
+
+override_dh_dwz:
+	# Do not run dwz on firmware binaries

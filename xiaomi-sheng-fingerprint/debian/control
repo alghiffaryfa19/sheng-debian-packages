@@ -1,0 +1,30 @@
+Source: xiaomi-sheng-fingerprint
+Section: utils
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13),
+               gcc,
+               g++,
+               meson,
+               ninja-build,
+               pkgconf,
+               patchelf,
+               binutils,
+               libglib2.0-dev,
+               libusb-1.0-0-dev,
+               libnss3-dev,
+               libgusb-dev,
+               libgudev-1.0-dev,
+               libfprint-2-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/ianchb/xiaomi-sheng-fingerprint
+
+Package: xiaomi-sheng-fingerprint
+Architecture: arm64
+Depends: fprintd, ${shlibs:Depends}, ${misc:Depends}
+Description: FPC1553 fingerprint sensor support for Xiaomi Pad 6S Pro
+ User-space support for the FPC1553 fingerprint sensor in the Xiaomi Pad 6S Pro
+ 12.4 (sheng). Installs privately under /usr/lib/xiaomi-sheng-fingerprint/
+ without overwriting the distribution's libfprint. Includes the FPC1553 QTEE
+ backend library, a patched libfprint with the FPC1553 driver, QTEE
+ supplicant, and systemd integration.

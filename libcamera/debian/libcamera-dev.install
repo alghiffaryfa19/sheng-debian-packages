@@ -1,0 +1,3 @@
+usr/include/libcamera/
+usr/lib/*/libcamera*.so
+usr/lib/*/pkgconfig/libcamera*.pc

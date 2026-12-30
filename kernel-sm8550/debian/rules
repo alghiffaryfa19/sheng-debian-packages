@@ -1,0 +1,60 @@
+#!/usr/bin/make -f
+KERNEL_VER = 7.3.4
+DEVICE_NAME = sheng
+V4L2LOOPBACK_VER = 0.15.4
+IMG_DIR = $(CURDIR)/debian/linux-image-sm8550
+HDR_DIR = $(CURDIR)/debian/linux-headers-sm8550
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	# Config is prepared in build step via olddefconfig
+
+override_dh_auto_build:
+	LOCALVERSION_FULL=$$(cat .lkv_suffix); \
+	make ARCH=arm64 CC="ccache clang" LLVM=1 LOCALVERSION="$$LOCALVERSION_FULL" olddefconfig; \
+	make ARCH=arm64 CC="ccache clang" LLVM=1 LOCALVERSION="$$LOCALVERSION_FULL" \
+		-j$$(nproc) Image modules dtbs; \
+	make -C "$(CURDIR)" \
+		M="$(CURDIR)/../v4l2loopback-$(V4L2LOOPBACK_VER)" \
+		ARCH=arm64 CC="ccache clang" LLVM=1 \
+		LOCALVERSION="$$LOCALVERSION_FULL" modules; \
+	printf '%s%s\n' "$(KERNEL_VER)" "$$LOCALVERSION_FULL" > debian/kernel-version
+
+override_dh_auto_install:
+	KERNEL_RELEASE=$$(cat debian/kernel-version); \
+	LOCALVERSION_FULL=$$(cat .lkv_suffix); \
+	make ARCH=arm64 CC="ccache clang" LLVM=1 LOCALVERSION="$$LOCALVERSION_FULL" \
+		INSTALL_MOD_PATH="$(IMG_DIR)/usr" modules_install; \
+	rm -rf "$(IMG_DIR)/usr/lib/modules/$$KERNEL_RELEASE/build" \
+		"$(IMG_DIR)/usr/lib/modules/$$KERNEL_RELEASE/source"; \
+	install -Dm644 "$(CURDIR)/../v4l2loopback-$(V4L2LOOPBACK_VER)/v4l2loopback.ko" \
+		"$(IMG_DIR)/usr/lib/modules/$$KERNEL_RELEASE/extra/v4l2loopback.ko"; \
+	zstd -q --rm "$(IMG_DIR)/usr/lib/modules/$$KERNEL_RELEASE/extra/v4l2loopback.ko"; \
+	install -Dm644 arch/arm64/boot/Image "$(IMG_DIR)/boot/vmlinuz-$$KERNEL_RELEASE"; \
+	install -Dm644 arch/arm64/boot/dts/qcom/sm8550-xiaomi-$(DEVICE_NAME).dtb \
+		"$(IMG_DIR)/boot/sm8550-xiaomi-$(DEVICE_NAME)-$$KERNEL_RELEASE.dtb"; \
+	install -Dm644 arch/arm64/boot/dts/qcom/sm8550-xiaomi-$(DEVICE_NAME).dtb \
+		"$(IMG_DIR)/usr/lib/modules/$$KERNEL_RELEASE/dtb/qcom/sm8550-xiaomi-$(DEVICE_NAME).dtb"; \
+	DEVELROOT="$(HDR_DIR)/usr/src/linux-headers-$$KERNEL_RELEASE"; \
+	mkdir -p "$$DEVELROOT/arch/arm64" "$(HDR_DIR)/usr/lib/modules/$$KERNEL_RELEASE"; \
+	for f in Makefile Kbuild Kconfig .config Module.symvers System.map; do \
+		if [ -e "$$f" ]; then cp -a "$$f" "$$DEVELROOT/"; fi; \
+	done; \
+	for f in arch/arm64/Makefile arch/arm64/Kbuild; do \
+		if [ -e "$$f" ]; then cp -a "$$f" "$$DEVELROOT/arch/arm64/"; fi; \
+	done; \
+	cp -a arch/arm64/include "$$DEVELROOT/arch/arm64/"; \
+	cp -a include scripts "$$DEVELROOT/"; \
+	ln -s "/usr/src/linux-headers-$$KERNEL_RELEASE" \
+		"$(HDR_DIR)/usr/lib/modules/$$KERNEL_RELEASE/build"
+
+override_dh_strip:
+	# Do not strip kernel image, modules, or headers scripts
+
+override_dh_dwz:
+	# Do not run dwz on kernel files
+
+override_dh_shlibdeps:
+	# Kernel image and headers do not use shlibdeps

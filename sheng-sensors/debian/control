@@ -1,0 +1,16 @@
+Source: sheng-sensors
+Section: utils
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://github.com/ianchb/sm8550-mainline
+
+Package: sheng-sensors
+Architecture: all
+Depends: polkitd | policykit-1, ${misc:Depends}
+Recommends: iio-sensor-proxy
+Description: Sensor configuration files for Xiaomi Pad 6S Pro (sheng)
+ Proprietary sensor configuration files (JSON configs, udev rules, polkit
+ rules, systemd overrides) for the Qualcomm Sensor Core on Xiaomi Pad 6S Pro
+ (SM8550).

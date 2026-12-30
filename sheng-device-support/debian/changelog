@@ -1,0 +1,7 @@
+sheng-device-support (1-15) unstable; urgency=medium
+
+  * Initial Debian package ported from sheng-fedora-packages.
+  * Bundles keyboard helper, devauth, charger mode, THP, keyboard backlight,
+    sheng-camera bridge, and Xiaomi Pad 6S Pro system configs.
+
+ -- Sheng Packaging <packaging@sheng.local>  Wed, 30 Dec 2026 12:00:00 +0700

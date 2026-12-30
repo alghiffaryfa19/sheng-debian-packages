@@ -1,0 +1,23 @@
+Source: pipewire-plugin-libcamera
+Section: libs
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13),
+               gcc,
+               g++,
+               pkgconf,
+               libcamera-dev (>= 0.8),
+               libdrm-dev
+Standards-Version: 4.7.0
+Homepage: https://pipewire.org/
+
+Package: pipewire-plugin-libcamera
+Architecture: arm64
+Depends: libcamera0.8 (>= 0.8), ${shlibs:Depends}, ${misc:Depends}
+Recommends: pipewire
+Provides: libspa-0.2-libcamera
+Conflicts: libspa-0.2-libcamera
+Replaces: libspa-0.2-libcamera
+Description: PipeWire camera plugin rebuilt for the sheng libcamera
+ The PipeWire SPA plugin that exposes cameras through libcamera, compiled
+ from the PipeWire source against the sheng libcamera 0.8 build.

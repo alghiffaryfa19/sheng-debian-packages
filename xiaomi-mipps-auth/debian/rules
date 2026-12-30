@@ -1,0 +1,11 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_build:
+	# Python script, nothing to compile
+
+override_dh_auto_install:
+	install -Dm755 xiaomi-mipps-auth debian/xiaomi-mipps-auth/usr/libexec/xiaomi-mipps-auth
+	install -Dm644 xiaomi-mipps-auth.service debian/xiaomi-mipps-auth/usr/lib/systemd/system/xiaomi-mipps-auth.service
+	install -Dm644 90-xiaomi-mipps-auth.rules debian/xiaomi-mipps-auth/usr/lib/udev/rules.d/90-xiaomi-mipps-auth.rules

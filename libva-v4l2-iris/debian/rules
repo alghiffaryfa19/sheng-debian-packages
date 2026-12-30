@@ -1,0 +1,26 @@
+#!/usr/bin/make -f
+DEB_HOST_MULTIARCH := $(shell dpkg-architecture -qDEB_HOST_MULTIARCH)
+IRIS_COMMIT = 0bf39a031d1860c526dd4e6523e9d5ea7180a50b
+IRIS_TRACKED_SHA256 = 183a9a332b54bb95d10f5ccbaad49640017beebbf5ea7ae9dc01b99361944f6f
+BUILD_DIR = obj-$(DEB_HOST_MULTIARCH)
+
+%:
+	dh $@ --buildsystem=meson --builddirectory=$(BUILD_DIR)
+
+override_dh_auto_build:
+	meson compile -C $(BUILD_DIR) v4l2_drv_video
+
+override_dh_auto_install:
+	DESTDIR=$(CURDIR)/debian/libva-v4l2-iris \
+	IRIS_INSTALL_PREFIX=/usr \
+	IRIS_VA_DRIVER_DIR=/usr/lib/$(DEB_HOST_MULTIARCH)/dri \
+	IRIS_SOURCE_COMMIT=$(IRIS_COMMIT) \
+	IRIS_TRACKED_SOURCE_SHA256=$(IRIS_TRACKED_SHA256) \
+	IRIS_SOURCE_DIRTY=0 \
+		sh scripts/install-system.sh $(BUILD_DIR)
+
+override_dh_strip:
+	dh_strip
+	sh scripts/refresh-install-manifest.sh \
+		$(CURDIR)/debian/libva-v4l2-iris/usr/share/iris-vaapi/install-manifest.txt \
+		$(CURDIR)/debian/libva-v4l2-iris/usr/lib/$(DEB_HOST_MULTIARCH)/dri/v4l2_drv_video.so

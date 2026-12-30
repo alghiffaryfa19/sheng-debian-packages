@@ -1,0 +1,34 @@
+Source: libssc
+Section: libs
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13),
+               gcc,
+               meson,
+               ninja-build,
+               pkgconf,
+               libglib2.0-dev,
+               libprotobuf-c-dev,
+               protobuf-c-compiler,
+               protobuf-compiler,
+               libqmi-glib-dev,
+               gobject-introspection,
+               libgirepository1.0-dev | libgirepository-2.0-dev,
+               python3-dev,
+               valac
+Standards-Version: 4.7.0
+Homepage: https://codeberg.org/DylanVanAssche/libssc
+
+Package: libssc
+Architecture: arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Qualcomm Sensor Core userspace library
+ Userspace library to expose Qualcomm Sensor Core (SSC) sensors via QMI.
+ Provides the ssccli command-line tool for interacting with SSC sensors.
+
+Package: libssc-dev
+Section: libdevel
+Architecture: arm64
+Depends: libssc (= ${binary:Version}), ${misc:Depends}
+Description: Development files for libssc
+ Headers, pkg-config metadata and Vala bindings for building against libssc.

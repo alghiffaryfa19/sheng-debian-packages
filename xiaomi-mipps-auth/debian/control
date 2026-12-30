@@ -1,0 +1,15 @@
+Source: xiaomi-mipps-auth
+Section: utils
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://github.com/ianchb/xiaomi-mipps-auth
+
+Package: xiaomi-mipps-auth
+Architecture: all
+Depends: python3, util-linux, ${misc:Depends}
+Description: Xiaomi MiPPS charger authentication for sheng
+ Automatic Xiaomi MiPPS charger authentication daemon for Xiaomi Pad 6S Pro.
+ Handles PD/VDM handshake with Xiaomi chargers to enable fast charging and
+ sends desktop notifications about charge status.

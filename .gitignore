@@ -1,0 +1,8 @@
+.ccache/
+build/
+out/
+*.deb
+*.ddeb
+*.buildinfo
+*.changes
+*.tar.*

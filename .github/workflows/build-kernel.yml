@@ -1,0 +1,125 @@
+name: Build Debian Kernel
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-kernel.yml'
+      - 'scripts/ci/build-kernel.sh'
+      - 'scripts/ci/publish-release.sh'
+      - 'kernel-sm8550/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-kernel.yml'
+      - 'scripts/ci/build-kernel.sh'
+      - 'scripts/ci/publish-release.sh'
+      - 'kernel-sm8550/**'
+  workflow_dispatch:
+    inputs:
+      debian_version:
+        description: 'Debian version (13 = Trixie, 14 = Forky)'
+        required: true
+        default: '14'
+        type: choice
+        options:
+          - '14'
+          - '13'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Debian ${{ inputs.debian_version || '14' }} Kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    container:
+      image: debian:${{ inputs.debian_version == '13' && 'trixie' || 'forky' }}
+    concurrency:
+      group: build-debian-${{ inputs.debian_version || '14' }}-kernel-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      DEBIAN_VERSION: ${{ inputs.debian_version || '14' }}
+      CC: ccache gcc
+      CXX: ccache g++
+      CCACHE_MAXSIZE: 2G
+      CCACHE_SLOPPINESS: file_macro,locale,time_macros
+      CCACHE_NOHASHDIR: 'true'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare ccache
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ccache tar zstd ca-certificates
+          mkdir -p "$CCACHE_DIR"
+
+      - name: Restore ccache
+        id: cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-debian-${{ env.DEBIAN_VERSION }}-kernel-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-debian-${{ env.DEBIAN_VERSION }}-kernel-${{ runner.arch }}-
+
+      - name: Build Kernel DEBs
+        run: bash scripts/ci/build-kernel.sh
+
+      - name: Upload Kernel DEBs
+        uses: actions/upload-artifact@v4
+        with:
+          name: debian-${{ env.DEBIAN_VERSION }}-kernel
+          path: out/*.deb
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Report ccache statistics
+        if: always()
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --show-stats --verbose
+          fi
+
+      - name: Save ccache
+        if: always() && steps.cache-restore.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-debian-${{ env.DEBIAN_VERSION }}-kernel-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  release:
+    name: Update Debian ${{ inputs.debian_version || '14' }} release
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: release-debian-${{ inputs.debian_version || '14' }}-deb
+      cancel-in-progress: false
+    env:
+      DEBIAN_VERSION: ${{ inputs.debian_version || '14' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download Kernel DEBs
+        uses: actions/download-artifact@v4
+        with:
+          name: debian-${{ env.DEBIAN_VERSION }}-kernel
+          path: artifacts
+
+      - name: Update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash scripts/ci/publish-release.sh "debian-${DEBIAN_VERSION}-deb" kernel artifacts

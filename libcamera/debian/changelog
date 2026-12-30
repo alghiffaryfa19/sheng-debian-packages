@@ -1,0 +1,6 @@
+libcamera (0.8.0-100.sheng.1) unstable; urgency=medium
+
+  * Initial Debian package ported from sheng-fedora-packages.
+  * Includes ov32d40 and s5kjn1-sheng sensor helpers for Xiaomi Pad 6S Pro.
+
+ -- Sheng Packaging <packaging@sheng.local>  Wed, 30 Dec 2026 12:00:00 +0700

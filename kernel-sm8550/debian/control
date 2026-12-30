@@ -1,0 +1,51 @@
+Source: kernel-sm8550
+Section: kernel
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13),
+               bc,
+               bison,
+               dwarves,
+               diffutils,
+               libelf-dev,
+               findutils,
+               git,
+               make,
+               libssl-dev,
+               perl,
+               rsync,
+               tar,
+               flex,
+               bzip2,
+               xz-utils,
+               zstd,
+               python3,
+               python3-dev,
+               python3-yaml,
+               clang,
+               lld,
+               llvm,
+               ccache,
+               patch,
+               kmod,
+               cpio
+Standards-Version: 4.7.0
+Homepage: https://github.com/ianchb/sm8550-mainline
+
+Package: linux-image-sm8550
+Architecture: arm64
+Depends: kmod, ${misc:Depends}
+Provides: linux-image, kernel-sm8550 (= ${binary:Version})
+Description: Mainline Linux kernel for SM8550 Xiaomi Pad 6S Pro (U-Boot boot)
+ Mainline Linux kernel for Qualcomm SM8550, packaged for Xiaomi Pad 6S Pro
+ (sheng) booted via U-Boot extlinux. Includes out-of-tree v4l2loopback module
+ and Xiaomi Pad 6S Pro hardware patches.
+
+Package: linux-headers-sm8550
+Section: kernel
+Architecture: arm64
+Depends: linux-image-sm8550 (= ${binary:Version}), ${misc:Depends}
+Provides: linux-headers, kernel-sm8550-devel (= ${binary:Version})
+Description: Kernel headers and build tree for linux-image-sm8550
+ Prepared kernel build tree for building external modules (DKMS and
+ out-of-tree modules) against linux-image-sm8550.

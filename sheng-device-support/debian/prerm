@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+SUPPORT_UNITS="mnt-persist.mount sheng-wlan.service bootmac-fix-bluetooth.service sheng-suspend-tuning.service sheng-devauth.service xiaomi-charger-mode.service xiaomi-sheng-thp.service xiaomi-sheng-keyboard-helper-angle.service"
+
+if [ "$1" = "remove" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl disable $SUPPORT_UNITS || true
+        systemctl --global disable kbd-backlight-sync.service || true
+    fi
+fi
+
+#DEBHELPER#

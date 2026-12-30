@@ -1,0 +1,7 @@
+kernel-sm8550 (7.3.4-15.sheng) unstable; urgency=medium
+
+  * Initial Debian kernel package ported from sheng-fedora-packages.
+  * Mainline 7.3.4 with SM8550/sheng patches and in-package v4l2loopback 0.15.4.
+  * U-Boot extlinux boot integration for Debian (sheng).
+
+ -- Sheng Packaging <packaging@sheng.local>  Wed, 30 Dec 2026 12:00:00 +0700

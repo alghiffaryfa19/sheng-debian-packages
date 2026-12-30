@@ -1,0 +1,14 @@
+Source: xiaomi-pen-status
+Section: utils
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13), g++, make, qmake6, qt6-base-dev, qt6-svg-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/ianchb/xiaomi-pen-status
+
+Package: xiaomi-pen-status
+Architecture: arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: Stylus pen status tray utility for Xiaomi Pad 6S Pro
+ Small Qt tray utility that displays stylus power-state attributes exported
+ by qcom_battmgr for the Xiaomi Pad 6S Pro 12.4 (sheng).

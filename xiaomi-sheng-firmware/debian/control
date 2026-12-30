@@ -1,0 +1,15 @@
+Source: xiaomi-sheng-firmware
+Section: non-free-firmware/misc
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://github.com/ianchb/sheng-firmware
+
+Package: xiaomi-sheng-firmware
+Architecture: all
+Depends: ${misc:Depends}
+Description: Firmware for Xiaomi Pad 6S Pro (sheng)
+ Firmware binaries for Xiaomi Pad 6S Pro 12.4 (sheng) with SM8550 platform,
+ including Adreno GPU, aDSP/cDSP, Cirrus audio, Novatek touchscreen,
+ Nanosic keyboard, ath12k WCN7850 WiFi, QCA Bluetooth, and FPC fingerprint.

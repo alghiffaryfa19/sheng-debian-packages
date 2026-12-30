@@ -1,0 +1,39 @@
+Source: sheng-device-support
+Section: utils
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13),
+               gcc,
+               g++,
+               make,
+               pkgconf,
+               libglib2.0-dev,
+               libssc-dev,
+               libgstreamer1.0-dev,
+               libgstreamer-plugins-base1.0-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/mumuxiao722/sheng-fedora-packages
+
+Package: sheng-device-support
+Architecture: arm64
+Depends: systemd,
+         xiaomi-sheng-firmware,
+         acl,
+         sheng-sensors,
+         xiaomi-sheng-fingerprint,
+         libssc,
+         python3,
+         python3-gi,
+         sudo,
+         pulseaudio-utils,
+         gstreamer1.0-libcamera,
+         gstreamer1.0-plugins-base,
+         gstreamer1.0-plugins-good,
+         ${shlibs:Depends},
+         ${misc:Depends}
+Recommends: xiaomi-mipps-auth, qbootctl
+Description: Device support services and configuration for Xiaomi Pad 6S Pro
+ System configuration, keyboard authentication, fold-angle input control,
+ microphone mute indication, keyboard backlight control and brightness
+ synchronization, charger-mode boot handling, touchscreen processing and the
+ libcamera to v4l2loopback camera bridge for Xiaomi Pad 6S Pro (sheng).

@@ -1,0 +1,30 @@
+Source: libva-v4l2-iris
+Section: video
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13),
+               g++,
+               meson,
+               ninja-build,
+               binutils,
+               pkgconf,
+               libva-dev (>= 1.1.0),
+               libdrm-dev (>= 2.4.52),
+               libegl-dev,
+               libgles-dev,
+               libgbm-dev,
+               libvulkan-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/FFT-infra/qualcomm-iris-vaapi
+
+Package: libva-v4l2-iris
+Architecture: arm64
+Depends: v4l-utils, ${shlibs:Depends}, ${misc:Depends}
+Recommends: vainfo, mesa-vulkan-drivers
+Provides: qualcomm-iris-vaapi
+Conflicts: qcom-va-driver, qualcomm-iris-vaapi
+Replaces: qualcomm-iris-vaapi
+Description: VA-API driver for the Qualcomm Iris video decoder and encoder
+ VA-API backend for the Qualcomm Iris V4L2 stateful video decoder and
+ encoder on SM8550 devices. Installs the driver, its msm and qcom aliases,
+ and the upstream device diagnostics and client configuration commands.

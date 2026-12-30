@@ -1,0 +1,92 @@
+Source: libcamera
+Section: libs
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13),
+               g++,
+               libgtest-dev,
+               desktop-file-utils,
+               meson,
+               ninja-build,
+               pkgconf,
+               openssl,
+               libglib2.0-dev,
+               libgnutls28-dev,
+               libgstreamer1.0-dev,
+               libgstreamer-plugins-base1.0-dev,
+               libdw-dev,
+               libevent-dev,
+               libjpeg-dev,
+               libtiff-dev,
+               libyaml-dev,
+               libyuv-dev,
+               liblttng-ust-dev,
+               qt6-base-dev,
+               pybind11-dev,
+               python3-dev,
+               python3-jinja2,
+               python3-ply,
+               python3-yaml,
+               libsdl2-dev,
+               libudev-dev
+Standards-Version: 4.7.0
+Homepage: https://libcamera.org/
+
+Package: libcamera0.8
+Architecture: arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: libcamera-ipa (= ${binary:Version})
+Provides: libcamera
+Description: Complex camera support library (sheng build)
+ libcamera is a library that deals with heavy hardware image processing
+ operations of complex camera devices. Built with Xiaomi Pad 6S Pro (sheng)
+ sensor helpers (ov32d40, s5kjn1-sheng).
+
+Package: libcamera-dev
+Section: libdevel
+Architecture: arm64
+Depends: libcamera0.8 (= ${binary:Version}), ${misc:Depends}
+Description: Complex camera support library (development files)
+ Development headers and pkg-config files for libcamera.
+
+Package: libcamera-ipa
+Architecture: arm64
+Depends: libcamera0.8 (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Description: Complex camera support library (IPA plugins)
+ Image Processing Algorithms (IPA) plugins for libcamera.
+
+Package: libcamera-tools
+Section: video
+Architecture: arm64
+Depends: libcamera0.8 (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Description: Complex camera support library (command-line tools)
+ Command-line tools for libcamera (cam, libcamera-bug-report).
+
+Package: qcam
+Section: video
+Architecture: arm64
+Depends: libcamera0.8 (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Description: Graphical QCam application for libcamera
+ Graphical Qt6 camera test application for libcamera.
+
+Package: gstreamer1.0-libcamera
+Section: video
+Architecture: arm64
+Depends: libcamera0.8 (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Provides: libcamera-gstreamer
+Description: GStreamer plugin for libcamera
+ GStreamer 1.0 plugin for capturing video from libcamera devices.
+
+Package: libcamera-v4l2
+Section: video
+Architecture: arm64
+Depends: libcamera0.8 (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}
+Description: V4L2 compatibility layer for libcamera
+ V4L2 compatibility layer and libcamerify wrapper for libcamera.
+
+Package: python3-libcamera
+Section: python
+Architecture: arm64
+Depends: libcamera0.8 (= ${binary:Version}), python3, ${shlibs:Depends}, ${misc:Depends}
+Description: Python 3 bindings for libcamera
+ Python 3 bindings for libcamera.
