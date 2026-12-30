@@ -66,6 +66,8 @@ patches=(
     0024-drm-msm-dsi-phy-clean-up-on-vco-prepare-failure.patch
     0027-dt-bindings-display-msm-dsi-controller-allow-runtime-reparenting.patch
     0028-clk-qcom-clk-rcg2-quiet-init-timeout.patch
+    0029-power-supply-qcom_battmgr-xiaomi-sm8550-bypass-charging-and-threshold.patch
+    0030-power-supply-qcom_battmgr-xiaomi-sm8550-fixed-pd-9v-recovery.patch
 )
 
 for p in "${patches[@]}"; do

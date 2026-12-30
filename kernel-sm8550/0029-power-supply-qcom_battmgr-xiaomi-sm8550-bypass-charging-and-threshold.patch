@@ -1,0 +1,1035 @@
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+index 6f7cf3c..b979df6 100644
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -11,6 +11,7 @@
+ #include <linux/mutex.h>
+ #include <linux/nvmem-consumer.h>
+ #include <linux/of_device.h>
++#include <linux/pm.h>
+ #include <linux/power_supply.h>
+ #include <linux/property.h>
+ #include <linux/soc/qcom/qcom_battmgr.h>
+@@ -157,14 +158,34 @@ enum qcom_battmgr_variant {
+ #define XM_BATT_PEN_TX_SS			0x5a
+ #define XM_BATT_PEN_PLACE_ERR			0x5b
+ #define XM_BATT_PEN_FAKE_SS			0x5c
++#define XM_BATT_SMART_CHG			0x70
+ #define XM_BATT_FG1_RM				0x8a
+ #define XM_BATT_FG1_FCC			0x8b
+ #define XM_BATT_FG_FAST_CHARGE			0x8f
+ #define XM_BATT_SLAVE_AUTHENTIC		0xa5
+ #define XM_BATT_FG2_RM				0xa6
+ #define XM_BATT_FG2_FCC			0xa7
++#define XM_BATT_CHARGING_SUSPEND_BATTERY	0xdb
+ #define XM_BATT_PPS_PTF			0xe7
+ 
++#define XM_SMART_CHG_ENABLE			BIT(0)
++#define XM_SMART_CHG_NAVIGATION			BIT(1)
++#define XM_SMART_CHG_SOC_SHIFT			16
++#define XM_SMART_CHG_EXIT_NAV			XM_SMART_CHG_NAVIGATION
++
++#define XM_CHARGE_CTRL_END_MIN			20
++#define XM_CHARGE_CTRL_END_MAX			100
++#define XM_CHARGE_CTRL_HYSTERESIS		5
++
++#define XM_BYPASS_REAPPLY_DELAY_MS		1500
++#define XM_BYPASS_SYNC_RETRY_MS			500
++#define XM_BYPASS_SYNC_MAX_RETRIES		5
++#define XM_LIMIT_EVAL_MIN_INTERVAL_MS		5000
++#define XM_LIMIT_POLL_MS			15000
++#define XM_FULL_BYPASS_POLL_MS			10000
++#define XM_FULL_BYPASS_ZERO_UA			60000
++#define XM_FULL_BYPASS_ZERO_HOLD_MS		30000
++
+ struct qcom_battmgr_enable_request {
+ 	struct pmic_glink_hdr hdr;
+ 	__le32 battery_id;
+@@ -399,6 +420,7 @@ struct qcom_battmgr {
+ 	struct completion ack;
+ 
+ 	bool service_up;
++	bool removing;
+ 
+ 	struct qcom_battmgr_info info;
+ 	struct qcom_battmgr_status status;
+@@ -415,6 +437,21 @@ struct qcom_battmgr {
+ 
+ 	struct work_struct enable_work;
+ 
++	struct delayed_work xiaomi_bypass_work;
++	struct mutex xiaomi_charge_lock;
++	enum power_supply_charge_behaviour xiaomi_charge_behaviour;
++	bool xiaomi_suspend_battery_active;
++	bool xiaomi_limit_bypass_active;
++	bool xiaomi_smart_chg_active;
++	u32 xiaomi_smart_chg_val;
++	bool xiaomi_suspended;
++	bool xiaomi_bypass_last_usb_online;
++	bool xiaomi_bypass_pending_reapply;
++	bool xiaomi_limit_poll_pending;
++	unsigned long xiaomi_limit_last_eval;
++	unsigned long xiaomi_full_zero_since;
++	unsigned int xiaomi_bypass_retries;
++
+ 	/*
+ 	 * @lock is used to prevent concurrent power supply requests to the
+ 	 * firmware, as it then stops responding.
+@@ -430,6 +467,11 @@ static int qcom_battmgr_request(struct qcom_battmgr *battmgr, void *data, size_t
+ 	unsigned long left;
+ 	int ret;
+ 
++	if (READ_ONCE(battmgr->removing))
++		return -ENODEV;
++	if (!READ_ONCE(battmgr->service_up))
++		return -EAGAIN;
++
+ 	reinit_completion(&battmgr->ack);
+ 
+ 	battmgr->error = 0;
+@@ -509,6 +551,409 @@ out_unlock:
+ }
+ EXPORT_SYMBOL_GPL(qcom_battmgr_set_keyboard_plugin);
+ 
++static int qcom_battmgr_bat_sm8350_update(struct qcom_battmgr *battmgr,
++					  enum power_supply_property psp);
++static int qcom_battmgr_usb_sm8350_update(struct qcom_battmgr *battmgr,
++					  enum power_supply_property psp);
++static int qcom_battmgr_xiaomi_update_capacity(struct qcom_battmgr *battmgr);
++
++/*
++ * ADSP Dual_Fuel_battery_soc_smooth_tracking_new_pro() scales raw FG1+FG2 SOC
++ * (0..10000, matching Linux `capacity`) into Xiaomi's UI SystemSoc via:
++ *   SystemSoc = (raw_soc >= 9500) ? 100 : min(99, (raw_soc + 95) / 96).
++ *
++ * Because XM_BATT_SMART_CHG (0x70) compares against ADSP SystemSoc, setting
++ * 0x70 to 95 cuts off at raw ~90.5% (Linux 90-91%) and cannot express raw 95%.
++ * While awake we therefore supervise charge_control_end_threshold directly
++ * against Linux FG1+FG2 `percent` using XM_BATT_CHARGING_SUSPEND_BATTERY
++ * (0xdb), which shares the exact same fcc_0 = 0 / PM8550B 0x2646 = 0 hardware
++ * bypass path:
++ *   - 20..99%: latch 0xdb = 1 at percent >= end, resume at percent <= end - 5.
++ *   - 100% (default): wait until percent == 100 AND true CV taper completion
++ *     (ADSP status == FULL with |current_now| <= 60 mA, or |current_now| <=
++ *     60 mA sustained for 30 s), then latch 0xdb = 1 to avoid stock ADSP's
++ *     98% -> 100% high-voltage trickle cycling and Fixed-PD EoC 5V loops,
++ *     resuming charging when percent <= 95% or on USB unplug.
++ * While suspended below a <100% limit, arm 0x70 at the mapped ADSP SystemSoc
++ * ceiling (clamped to 99, ~94% raw) as an AP-asleep hardware backstop, then
++ * disarm 0x70 and resume exact 0xdb supervision on wake.
++ */
++static u32 qcom_battmgr_xiaomi_limit_to_adsp_soc(unsigned int end_soc)
++{
++	u32 scaled = (end_soc * 100U + 95U) / 96U;
++
++	return clamp_t(u32, scaled, XM_CHARGE_CTRL_END_MIN, XM_CHARGE_CTRL_END_MAX - 1);
++}
++
++static bool qcom_battmgr_xiaomi_limit_monitored_locked(struct qcom_battmgr *battmgr)
++{
++	lockdep_assert_held(&battmgr->xiaomi_charge_lock);
++
++	return battmgr->xiaomi_charge_behaviour == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
++	       battmgr->info.charge_ctrl_end >= XM_CHARGE_CTRL_END_MIN &&
++	       battmgr->info.charge_ctrl_end <= XM_CHARGE_CTRL_END_MAX;
++}
++
++static unsigned int qcom_battmgr_xiaomi_limit_poll_ms_locked(struct qcom_battmgr *battmgr)
++{
++	lockdep_assert_held(&battmgr->xiaomi_charge_lock);
++
++	if (battmgr->info.charge_ctrl_end >= XM_CHARGE_CTRL_END_MAX &&
++	    !READ_ONCE(battmgr->xiaomi_limit_bypass_active) &&
++	    READ_ONCE(battmgr->status.percent) >= XM_CHARGE_CTRL_END_MAX)
++		return XM_FULL_BYPASS_POLL_MS;
++
++	return XM_LIMIT_POLL_MS;
++}
++
++static int qcom_battmgr_xiaomi_eval_limit_locked(struct qcom_battmgr *battmgr,
++						 bool is_online)
++{
++	unsigned int end = battmgr->info.charge_ctrl_end;
++	unsigned int pct = READ_ONCE(battmgr->status.percent);
++	unsigned int resume_soc;
++	unsigned int bat_status;
++	int curr_ua;
++	bool near_zero;
++	int ret;
++
++	lockdep_assert_held(&battmgr->xiaomi_charge_lock);
++
++	if (!qcom_battmgr_xiaomi_limit_monitored_locked(battmgr) || !is_online) {
++		WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, false);
++		battmgr->xiaomi_full_zero_since = 0;
++		return 0;
++	}
++
++	resume_soc = end > XM_CHARGE_CTRL_HYSTERESIS ? end - XM_CHARGE_CTRL_HYSTERESIS : 0;
++
++	if (end < XM_CHARGE_CTRL_END_MAX) {
++		battmgr->xiaomi_full_zero_since = 0;
++		if (pct >= end)
++			WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, true);
++		else if (pct <= resume_soc)
++			WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, false);
++		return 0;
++	}
++
++	/* Default 100% auto mode: engage 0xdb bypass after 100% + zero-current termination */
++	if (READ_ONCE(battmgr->xiaomi_limit_bypass_active)) {
++		battmgr->xiaomi_full_zero_since = 0;
++		if (pct <= resume_soc)
++			WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, false);
++		return 0;
++	}
++
++	if (pct < XM_CHARGE_CTRL_END_MAX) {
++		battmgr->xiaomi_full_zero_since = 0;
++		return 0;
++	}
++
++	ret = qcom_battmgr_bat_sm8350_update(battmgr, POWER_SUPPLY_PROP_STATUS);
++	if (ret < 0)
++		return ret;
++	ret = qcom_battmgr_bat_sm8350_update(battmgr, POWER_SUPPLY_PROP_CURRENT_NOW);
++	if (ret < 0)
++		return ret;
++
++	bat_status = READ_ONCE(battmgr->status.status);
++	curr_ua = READ_ONCE(battmgr->status.current_now);
++	near_zero = curr_ua >= -XM_FULL_BYPASS_ZERO_UA && curr_ua <= XM_FULL_BYPASS_ZERO_UA;
++
++	if (bat_status == POWER_SUPPLY_STATUS_FULL && near_zero) {
++		WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, true);
++		battmgr->xiaomi_full_zero_since = 0;
++		dev_info(battmgr->dev,
++			 "Xiaomi battery full at 100%% (%d uA); engaging hardware bypass\n",
++			 curr_ua);
++	} else if (near_zero) {
++		if (!battmgr->xiaomi_full_zero_since) {
++			battmgr->xiaomi_full_zero_since = jiffies ?: 1;
++		} else if (time_after_eq(jiffies, battmgr->xiaomi_full_zero_since +
++						  msecs_to_jiffies(XM_FULL_BYPASS_ZERO_HOLD_MS))) {
++			WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, true);
++			battmgr->xiaomi_full_zero_since = 0;
++			dev_info(battmgr->dev,
++				 "Xiaomi battery settled at 100%% (%d uA); engaging hardware bypass\n",
++				 curr_ua);
++		}
++	} else {
++		battmgr->xiaomi_full_zero_since = 0;
++	}
++
++	return 0;
++}
++
++static int qcom_battmgr_xiaomi_apply_charge_state_locked(struct qcom_battmgr *battmgr,
++							 bool force_reapply)
++{
++	bool want_suspend_battery;
++	bool want_smart_chg;
++	u32 smart_val = 0;
++	int ret;
++
++	lockdep_assert_held(&battmgr->xiaomi_charge_lock);
++
++	if (!READ_ONCE(battmgr->service_up))
++		return -EAGAIN;
++
++	switch (battmgr->xiaomi_charge_behaviour) {
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++		want_suspend_battery = true;
++		break;
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE_AWAKE:
++		want_suspend_battery = !battmgr->xiaomi_suspended;
++		break;
++	default:
++		want_suspend_battery = READ_ONCE(battmgr->xiaomi_limit_bypass_active);
++		break;
++	}
++
++	want_smart_chg = battmgr->xiaomi_suspended && !want_suspend_battery &&
++			 battmgr->info.charge_ctrl_end >= XM_CHARGE_CTRL_END_MIN &&
++			 battmgr->info.charge_ctrl_end < XM_CHARGE_CTRL_END_MAX;
++	if (want_smart_chg) {
++		u32 adsp_soc = qcom_battmgr_xiaomi_limit_to_adsp_soc(battmgr->info.charge_ctrl_end);
++
++		smart_val = (adsp_soc << XM_SMART_CHG_SOC_SHIFT) |
++			    XM_SMART_CHG_NAVIGATION | XM_SMART_CHG_ENABLE;
++	}
++
++	/*
++	 * XM_BATT_CHARGING_SUSPEND_BATTERY (0xdb) and XM_BATT_SMART_CHG (0x70)
++	 * share ADSP SmartchgVoterClient and PM8550B CHARGING_ENABLE_CMD (0x2646),
++	 * so keep them strictly mutually exclusive.
++	 */
++	if (want_suspend_battery) {
++		if (battmgr->xiaomi_smart_chg_active) {
++			ret = qcom_battmgr_xiaomi_request_property(battmgr,
++								   BATTMGR_XM_PROPERTY_SET,
++								   XM_BATT_SMART_CHG,
++								   XM_SMART_CHG_EXIT_NAV,
++								   NULL);
++			if (ret < 0)
++				return ret;
++			WRITE_ONCE(battmgr->xiaomi_smart_chg_active, false);
++			battmgr->xiaomi_smart_chg_val = 0;
++		}
++
++		/*
++		 * ADSP charging_suspend_battery_func() short-circuits when its cached
++		 * state already equals the requested value. After a USB replug, ADSP's
++		 * en_charger path can re-enable charging while its cached flag stays 1,
++		 * so force_reapply cycles 0 -> 1 to guarantee a fresh hardware apply.
++		 */
++		if (force_reapply && battmgr->xiaomi_suspend_battery_active) {
++			ret = qcom_battmgr_xiaomi_request_property(battmgr,
++								   BATTMGR_XM_PROPERTY_SET,
++								   XM_BATT_CHARGING_SUSPEND_BATTERY,
++								   0, NULL);
++			if (ret < 0)
++				return ret;
++			WRITE_ONCE(battmgr->xiaomi_suspend_battery_active, false);
++		}
++
++		if (!battmgr->xiaomi_suspend_battery_active || force_reapply) {
++			ret = qcom_battmgr_xiaomi_request_property(battmgr,
++								   BATTMGR_XM_PROPERTY_SET,
++								   XM_BATT_CHARGING_SUSPEND_BATTERY,
++								   1, NULL);
++			if (ret < 0)
++				return ret;
++			WRITE_ONCE(battmgr->xiaomi_suspend_battery_active, true);
++		}
++		return 0;
++	}
++
++	if (battmgr->xiaomi_suspend_battery_active) {
++		ret = qcom_battmgr_xiaomi_request_property(battmgr,
++							   BATTMGR_XM_PROPERTY_SET,
++							   XM_BATT_CHARGING_SUSPEND_BATTERY,
++							   0, NULL);
++		if (ret < 0)
++			return ret;
++		WRITE_ONCE(battmgr->xiaomi_suspend_battery_active, false);
++	}
++
++	if (want_smart_chg) {
++		if (battmgr->xiaomi_smart_chg_active &&
++		    (force_reapply || battmgr->xiaomi_smart_chg_val != smart_val)) {
++			ret = qcom_battmgr_xiaomi_request_property(battmgr,
++								   BATTMGR_XM_PROPERTY_SET,
++								   XM_BATT_SMART_CHG,
++								   XM_SMART_CHG_EXIT_NAV,
++								   NULL);
++			if (ret < 0)
++				return ret;
++			WRITE_ONCE(battmgr->xiaomi_smart_chg_active, false);
++			battmgr->xiaomi_smart_chg_val = 0;
++		}
++
++		if (!battmgr->xiaomi_smart_chg_active) {
++			ret = qcom_battmgr_xiaomi_request_property(battmgr,
++								   BATTMGR_XM_PROPERTY_SET,
++								   XM_BATT_SMART_CHG,
++								   smart_val, NULL);
++			if (ret < 0)
++				return ret;
++			WRITE_ONCE(battmgr->xiaomi_smart_chg_active, true);
++			battmgr->xiaomi_smart_chg_val = smart_val;
++		}
++	} else if (battmgr->xiaomi_smart_chg_active) {
++		ret = qcom_battmgr_xiaomi_request_property(battmgr,
++							   BATTMGR_XM_PROPERTY_SET,
++							   XM_BATT_SMART_CHG,
++							   XM_SMART_CHG_EXIT_NAV,
++							   NULL);
++		if (ret < 0)
++			return ret;
++		WRITE_ONCE(battmgr->xiaomi_smart_chg_active, false);
++		battmgr->xiaomi_smart_chg_val = 0;
++	}
++
++	return 0;
++}
++
++static void qcom_battmgr_xiaomi_bypass_worker(struct work_struct *work)
++{
++	struct qcom_battmgr *battmgr =
++		container_of(work, struct qcom_battmgr, xiaomi_bypass_work.work);
++	bool was_online;
++	bool is_online;
++	bool need_reapply;
++	bool limit_monitored;
++	bool prev_suspend_active;
++	bool prev_limit_active;
++	bool prev_smart_active;
++	bool changed;
++	int ret;
++
++	if (!READ_ONCE(battmgr->service_up))
++		return;
++
++	mutex_lock(&battmgr->xiaomi_charge_lock);
++	WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, false);
++
++	if (battmgr->xiaomi_suspended) {
++		battmgr->xiaomi_bypass_pending_reapply = false;
++		battmgr->xiaomi_bypass_retries = 0;
++		mutex_unlock(&battmgr->xiaomi_charge_lock);
++		return;
++	}
++
++	was_online = READ_ONCE(battmgr->xiaomi_bypass_last_usb_online);
++	ret = qcom_battmgr_usb_sm8350_update(battmgr, POWER_SUPPLY_PROP_ONLINE);
++	if (ret < 0)
++		goto retry;
++
++	is_online = READ_ONCE(battmgr->usb.online);
++	WRITE_ONCE(battmgr->xiaomi_bypass_last_usb_online, is_online);
++
++	prev_suspend_active = READ_ONCE(battmgr->xiaomi_suspend_battery_active);
++	prev_limit_active = READ_ONCE(battmgr->xiaomi_limit_bypass_active);
++	prev_smart_active = READ_ONCE(battmgr->xiaomi_smart_chg_active);
++
++	limit_monitored = qcom_battmgr_xiaomi_limit_monitored_locked(battmgr);
++	if (limit_monitored) {
++		if (is_online) {
++			ret = qcom_battmgr_xiaomi_update_capacity(battmgr);
++			if (ret < 0)
++				goto retry;
++			WRITE_ONCE(battmgr->xiaomi_limit_last_eval, jiffies);
++		}
++		ret = qcom_battmgr_xiaomi_eval_limit_locked(battmgr, is_online);
++		if (ret < 0)
++			goto retry;
++	}
++
++	need_reapply = battmgr->xiaomi_bypass_pending_reapply ||
++		       (is_online && !was_online);
++	if (need_reapply ||
++	    READ_ONCE(battmgr->xiaomi_limit_bypass_active) != prev_limit_active ||
++	    battmgr->xiaomi_smart_chg_active ||
++	    (limit_monitored &&
++	     READ_ONCE(battmgr->xiaomi_limit_bypass_active) != prev_suspend_active)) {
++		ret = qcom_battmgr_xiaomi_apply_charge_state_locked(battmgr, need_reapply);
++		if (ret < 0)
++			goto retry;
++	}
++
++	battmgr->xiaomi_bypass_pending_reapply = false;
++	battmgr->xiaomi_bypass_retries = 0;
++
++	changed = (need_reapply &&
++		   (READ_ONCE(battmgr->xiaomi_suspend_battery_active) ||
++		    READ_ONCE(battmgr->xiaomi_smart_chg_active))) ||
++		  READ_ONCE(battmgr->xiaomi_suspend_battery_active) != prev_suspend_active ||
++		  READ_ONCE(battmgr->xiaomi_limit_bypass_active) != prev_limit_active ||
++		  READ_ONCE(battmgr->xiaomi_smart_chg_active) != prev_smart_active;
++
++	if (is_online && limit_monitored && READ_ONCE(battmgr->service_up)) {
++		WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, true);
++		mod_delayed_work(system_percpu_wq, &battmgr->xiaomi_bypass_work,
++				 msecs_to_jiffies(qcom_battmgr_xiaomi_limit_poll_ms_locked(battmgr)));
++	}
++	mutex_unlock(&battmgr->xiaomi_charge_lock);
++
++	if (changed && battmgr->bat_psy)
++		power_supply_changed(battmgr->bat_psy);
++	return;
++
++retry:
++	battmgr->xiaomi_bypass_pending_reapply = true;
++	if (READ_ONCE(battmgr->service_up) &&
++	    ++battmgr->xiaomi_bypass_retries <= XM_BYPASS_SYNC_MAX_RETRIES) {
++		dev_warn(battmgr->dev,
++			 "failed to reapply Xiaomi charge state (%d), retrying (%u/%u)\n",
++			 ret, battmgr->xiaomi_bypass_retries, XM_BYPASS_SYNC_MAX_RETRIES);
++		mod_delayed_work(system_percpu_wq, &battmgr->xiaomi_bypass_work,
++				 msecs_to_jiffies(XM_BYPASS_SYNC_RETRY_MS));
++	} else {
++		dev_err(battmgr->dev, "failed to reapply Xiaomi charge state (%d)\n", ret);
++	}
++	mutex_unlock(&battmgr->xiaomi_charge_lock);
++}
++
++static void qcom_battmgr_xiaomi_reset_charge_state(struct qcom_battmgr *battmgr)
++{
++	int ret;
++
++	cancel_delayed_work_sync(&battmgr->xiaomi_bypass_work);
++
++	mutex_lock(&battmgr->xiaomi_charge_lock);
++	WRITE_ONCE(battmgr->xiaomi_charge_behaviour, POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO);
++	WRITE_ONCE(battmgr->info.charge_ctrl_end, XM_CHARGE_CTRL_END_MAX);
++	WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, false);
++	WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, false);
++	battmgr->xiaomi_full_zero_since = 0;
++	battmgr->xiaomi_bypass_pending_reapply = false;
++	battmgr->xiaomi_bypass_retries = 0;
++
++	if (READ_ONCE(battmgr->service_up) &&
++	    (battmgr->xiaomi_suspend_battery_active || battmgr->xiaomi_smart_chg_active)) {
++		ret = qcom_battmgr_xiaomi_apply_charge_state_locked(battmgr, false);
++		if (ret < 0)
++			dev_warn(battmgr->dev,
++				 "failed to restore normal charging on teardown (%d)\n", ret);
++	}
++	mutex_unlock(&battmgr->xiaomi_charge_lock);
++}
++
++static void qcom_battmgr_stop_service(void *data)
++{
++	struct qcom_battmgr *battmgr = data;
++
++	mutex_lock(&battmgr->lock);
++	WRITE_ONCE(battmgr->removing, true);
++	WRITE_ONCE(battmgr->service_up, false);
++	mutex_unlock(&battmgr->lock);
++}
++
++static void qcom_battmgr_xiaomi_cleanup_charge_state(void *data)
++{
++	qcom_battmgr_xiaomi_reset_charge_state(data);
++}
++
+ static void qcom_battmgr_clear_xiaomi_instance(void *data)
+ {
+ 	mutex_lock(&xiaomi_battmgr_lock);
+@@ -723,6 +1168,12 @@ static int qcom_battmgr_bat_sm8350_update(struct qcom_battmgr *battmgr,
+ 	unsigned int prop;
+ 	int ret;
+ 
++	if (battmgr->variant == XIAOMI_BATTMGR_SM8550 &&
++	    (psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR ||
++	     psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD ||
++	     psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD))
++		return 0;
++
+ 	if (psp >= ARRAY_SIZE(sm8350_bat_prop_map))
+ 		return -EINVAL;
+ 
+@@ -803,6 +1254,29 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_STATUS:
+ 		val->intval = battmgr->status.status;
++		if (battmgr->variant == XIAOMI_BATTMGR_SM8550) {
++			bool full_bypass =
++				READ_ONCE(battmgr->xiaomi_charge_behaviour) ==
++					POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
++				READ_ONCE(battmgr->info.charge_ctrl_end) >= XM_CHARGE_CTRL_END_MAX &&
++				READ_ONCE(battmgr->xiaomi_limit_bypass_active);
++
++			if (full_bypass &&
++			    READ_ONCE(battmgr->status.percent) >= XM_CHARGE_CTRL_END_MAX &&
++			    (val->intval == POWER_SUPPLY_STATUS_CHARGING ||
++			     val->intval == POWER_SUPPLY_STATUS_NOT_CHARGING)) {
++				val->intval = POWER_SUPPLY_STATUS_FULL;
++			} else if ((READ_ONCE(battmgr->xiaomi_suspend_battery_active) ||
++				    READ_ONCE(battmgr->xiaomi_limit_bypass_active) ||
++				    (READ_ONCE(battmgr->xiaomi_smart_chg_active) &&
++				     READ_ONCE(battmgr->status.percent) >=
++				     READ_ONCE(battmgr->info.charge_ctrl_end))) &&
++				   (val->intval == POWER_SUPPLY_STATUS_CHARGING ||
++				    (val->intval == POWER_SUPPLY_STATUS_FULL &&
++				     READ_ONCE(battmgr->status.percent) < XM_CHARGE_CTRL_END_MAX))) {
++				val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
++			}
++		}
+ 		break;
+ 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
+ 		val->intval = battmgr->info.charge_type;
+@@ -902,11 +1376,14 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
+ 	case POWER_SUPPLY_PROP_TIME_TO_FULL_AVG:
+ 		val->intval = battmgr->status.charge_time;
+ 		break;
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		val->intval = READ_ONCE(battmgr->xiaomi_charge_behaviour);
++		break;
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
+ 		val->intval = battmgr->info.charge_ctrl_start;
+ 		break;
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
+-		val->intval = battmgr->info.charge_ctrl_end;
++		val->intval = READ_ONCE(battmgr->info.charge_ctrl_end);
+ 		break;
+ 	case POWER_SUPPLY_PROP_MANUFACTURE_YEAR:
+ 		val->intval = battmgr->info.year;
+@@ -1031,10 +1508,162 @@ static int qcom_battmgr_charge_control_thresholds_init(struct qcom_battmgr *batt
+ 	return 0;
+ }
+ 
++static int qcom_battmgr_xiaomi_set_charge_behaviour(struct qcom_battmgr *battmgr,
++						    int behaviour)
++{
++	enum power_supply_charge_behaviour old_behaviour;
++	bool old_limit_active;
++	bool force_reapply;
++	bool is_online = false;
++	int ret;
++
++	switch (behaviour) {
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE_AWAKE:
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	mutex_lock(&battmgr->xiaomi_charge_lock);
++	old_behaviour = battmgr->xiaomi_charge_behaviour;
++	old_limit_active = READ_ONCE(battmgr->xiaomi_limit_bypass_active);
++	force_reapply = behaviour != POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
++			behaviour == old_behaviour;
++	if (!qcom_battmgr_usb_sm8350_update(battmgr, POWER_SUPPLY_PROP_ONLINE)) {
++		is_online = READ_ONCE(battmgr->usb.online);
++		WRITE_ONCE(battmgr->xiaomi_bypass_last_usb_online, is_online);
++	}
++	WRITE_ONCE(battmgr->xiaomi_charge_behaviour, behaviour);
++
++	if (qcom_battmgr_xiaomi_limit_monitored_locked(battmgr)) {
++		if (is_online) {
++			ret = qcom_battmgr_xiaomi_update_capacity(battmgr);
++			if (ret < 0) {
++				WRITE_ONCE(battmgr->xiaomi_charge_behaviour, old_behaviour);
++				mutex_unlock(&battmgr->xiaomi_charge_lock);
++				return ret;
++			}
++			WRITE_ONCE(battmgr->xiaomi_limit_last_eval, jiffies);
++		}
++		ret = qcom_battmgr_xiaomi_eval_limit_locked(battmgr, is_online);
++		if (ret < 0) {
++			WRITE_ONCE(battmgr->xiaomi_charge_behaviour, old_behaviour);
++			WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, old_limit_active);
++			mutex_unlock(&battmgr->xiaomi_charge_lock);
++			return ret;
++		}
++	} else {
++		WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, false);
++		battmgr->xiaomi_full_zero_since = 0;
++	}
++
++	ret = qcom_battmgr_xiaomi_apply_charge_state_locked(battmgr, force_reapply);
++	if (ret < 0) {
++		WRITE_ONCE(battmgr->xiaomi_charge_behaviour, old_behaviour);
++		WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, old_limit_active);
++		mutex_unlock(&battmgr->xiaomi_charge_lock);
++		return ret;
++	}
++
++	battmgr->xiaomi_bypass_pending_reapply = false;
++	battmgr->xiaomi_bypass_retries = 0;
++	if (is_online && qcom_battmgr_xiaomi_limit_monitored_locked(battmgr)) {
++		WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, true);
++		mod_delayed_work(system_percpu_wq, &battmgr->xiaomi_bypass_work,
++				 msecs_to_jiffies(qcom_battmgr_xiaomi_limit_poll_ms_locked(battmgr)));
++	} else {
++		WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, false);
++		cancel_delayed_work(&battmgr->xiaomi_bypass_work);
++	}
++	mutex_unlock(&battmgr->xiaomi_charge_lock);
++
++	power_supply_changed(battmgr->bat_psy);
++	return 0;
++}
++
++static int qcom_battmgr_xiaomi_set_charge_end_threshold(struct qcom_battmgr *battmgr,
++							int end_soc)
++{
++	unsigned int old_end;
++	bool old_limit_active;
++	bool is_online = false;
++	int ret;
++
++	if (end_soc < XM_CHARGE_CTRL_END_MIN || end_soc > XM_CHARGE_CTRL_END_MAX)
++		return -EINVAL;
++
++	mutex_lock(&battmgr->xiaomi_charge_lock);
++	old_end = battmgr->info.charge_ctrl_end;
++	old_limit_active = READ_ONCE(battmgr->xiaomi_limit_bypass_active);
++	if (!qcom_battmgr_usb_sm8350_update(battmgr, POWER_SUPPLY_PROP_ONLINE)) {
++		is_online = READ_ONCE(battmgr->usb.online);
++		WRITE_ONCE(battmgr->xiaomi_bypass_last_usb_online, is_online);
++	}
++	WRITE_ONCE(battmgr->info.charge_ctrl_end, end_soc);
++
++	if (qcom_battmgr_xiaomi_limit_monitored_locked(battmgr)) {
++		if (is_online) {
++			ret = qcom_battmgr_xiaomi_update_capacity(battmgr);
++			if (ret < 0) {
++				WRITE_ONCE(battmgr->info.charge_ctrl_end, old_end);
++				mutex_unlock(&battmgr->xiaomi_charge_lock);
++				return ret;
++			}
++			WRITE_ONCE(battmgr->xiaomi_limit_last_eval, jiffies);
++		}
++		/*
++		 * Raising the threshold above current SOC (or up to 100% full-charge
++		 * bypass so true 0 mA CV termination is verified) clears the hold latch.
++		 */
++		if (end_soc > old_end &&
++		    (end_soc >= XM_CHARGE_CTRL_END_MAX ||
++		     READ_ONCE(battmgr->status.percent) < end_soc)) {
++			WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, false);
++			battmgr->xiaomi_full_zero_since = 0;
++		}
++		ret = qcom_battmgr_xiaomi_eval_limit_locked(battmgr, is_online);
++		if (ret < 0) {
++			WRITE_ONCE(battmgr->info.charge_ctrl_end, old_end);
++			WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, old_limit_active);
++			mutex_unlock(&battmgr->xiaomi_charge_lock);
++			return ret;
++		}
++	} else {
++		WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, false);
++		battmgr->xiaomi_full_zero_since = 0;
++	}
++
++	ret = qcom_battmgr_xiaomi_apply_charge_state_locked(battmgr, false);
++	if (ret < 0) {
++		WRITE_ONCE(battmgr->info.charge_ctrl_end, old_end);
++		WRITE_ONCE(battmgr->xiaomi_limit_bypass_active, old_limit_active);
++		mutex_unlock(&battmgr->xiaomi_charge_lock);
++		return ret;
++	}
++
++	battmgr->xiaomi_bypass_pending_reapply = false;
++	battmgr->xiaomi_bypass_retries = 0;
++	if (is_online && qcom_battmgr_xiaomi_limit_monitored_locked(battmgr)) {
++		WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, true);
++		mod_delayed_work(system_percpu_wq, &battmgr->xiaomi_bypass_work,
++				 msecs_to_jiffies(qcom_battmgr_xiaomi_limit_poll_ms_locked(battmgr)));
++	} else {
++		WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, false);
++		cancel_delayed_work(&battmgr->xiaomi_bypass_work);
++	}
++	mutex_unlock(&battmgr->xiaomi_charge_lock);
++
++	power_supply_changed(battmgr->bat_psy);
++	return 0;
++}
++
+ static int qcom_battmgr_bat_is_writeable(struct power_supply *psy,
+ 					 enum power_supply_property psp)
+ {
+ 	switch (psp) {
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
+ 		return 1;
+@@ -1051,13 +1680,21 @@ static int qcom_battmgr_bat_set_property(struct power_supply *psy,
+ {
+ 	struct qcom_battmgr *battmgr = power_supply_get_drvdata(psy);
+ 
+-	if (!battmgr->service_up)
++	if (!READ_ONCE(battmgr->service_up))
+ 		return -EAGAIN;
+ 
+ 	switch (psp) {
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		if (battmgr->variant != XIAOMI_BATTMGR_SM8550)
++			return -EOPNOTSUPP;
++		return qcom_battmgr_xiaomi_set_charge_behaviour(battmgr, pval->intval);
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
++		if (battmgr->variant == XIAOMI_BATTMGR_SM8550)
++			return -EOPNOTSUPP;
+ 		return qcom_battmgr_set_charge_start_threshold(battmgr, pval->intval);
+ 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
++		if (battmgr->variant == XIAOMI_BATTMGR_SM8550)
++			return qcom_battmgr_xiaomi_set_charge_end_threshold(battmgr, pval->intval);
+ 		return qcom_battmgr_set_charge_end_threshold(battmgr, pval->intval);
+ 	default:
+ 		return -EINVAL;
+@@ -1387,6 +2024,17 @@ static ssize_t verify_digest_store(struct device *dev,
+ 
+ static DEVICE_ATTR_RW(verify_digest);
+ 
++static ssize_t bypass_active_show(struct device *dev,
++				  struct device_attribute *attr, char *buf)
++{
++	struct qcom_battmgr *battmgr = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%u\n",
++			  READ_ONCE(battmgr->xiaomi_suspend_battery_active) ? 1 : 0);
++}
++
++static DEVICE_ATTR_RO(bypass_active);
++
+ #define QCOM_BATTMGR_XIAOMI_ATTR_RO(_name, _prop, _format)		\
+ 	static struct qcom_battmgr_xiaomi_attr qcom_battmgr_xiaomi_attr_##_name = { \
+ 		.dev_attr = __ATTR(_name, 0444, qcom_battmgr_xiaomi_prop_show, NULL), \
+@@ -1487,6 +2135,7 @@ static struct attribute *qcom_battmgr_xiaomi_attrs[] = {
+ 	&dev_attr_request_vdm_cmd.attr,
+ 	&dev_attr_verify_slave_flag.attr,
+ 	&dev_attr_verify_digest.attr,
++	&dev_attr_bypass_active.attr,
+ 	NULL
+ };
+ 
+@@ -1634,6 +2283,45 @@ static const struct power_supply_desc sm8550_bat_psy_desc = {
+ 	.property_is_writeable = qcom_battmgr_bat_is_writeable,
+ };
+ 
++static const enum power_supply_property xiaomi_sm8550_bat_props[] = {
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_HEALTH,
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_CHARGE_TYPE,
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_VOLTAGE_OCV,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_VOLTAGE_MAX,
++	POWER_SUPPLY_PROP_CURRENT_NOW,
++	POWER_SUPPLY_PROP_TEMP,
++	POWER_SUPPLY_PROP_TECHNOLOGY,
++	POWER_SUPPLY_PROP_CHARGE_COUNTER,
++	POWER_SUPPLY_PROP_CYCLE_COUNT,
++	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
++	POWER_SUPPLY_PROP_CHARGE_FULL,
++	POWER_SUPPLY_PROP_MODEL_NAME,
++	POWER_SUPPLY_PROP_TIME_TO_FULL_AVG,
++	POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG,
++	POWER_SUPPLY_PROP_INTERNAL_RESISTANCE,
++	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
++	POWER_SUPPLY_PROP_POWER_NOW,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
++};
++
++static const struct power_supply_desc xiaomi_sm8550_bat_psy_desc = {
++	.name = "qcom-battmgr-bat",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = xiaomi_sm8550_bat_props,
++	.num_properties = ARRAY_SIZE(xiaomi_sm8550_bat_props),
++	.get_property = qcom_battmgr_bat_get_property,
++	.set_property = qcom_battmgr_bat_set_property,
++	.property_is_writeable = qcom_battmgr_bat_is_writeable,
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE_AWAKE),
++};
++
+ static int qcom_battmgr_ac_get_property(struct power_supply *psy,
+ 					enum power_supply_property psp,
+ 					union power_supply_propval *val)
+@@ -1913,9 +2601,34 @@ static void qcom_battmgr_notification(struct qcom_battmgr *battmgr,
+ 	case NOTIF_BAT_PROPERTY:
+ 	case NOTIF_BAT_CHARGING_STATE:
+ 		power_supply_changed(battmgr->bat_psy);
++		if (battmgr->variant == XIAOMI_BATTMGR_SM8550 &&
++		    READ_ONCE(battmgr->xiaomi_charge_behaviour) ==
++		    POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
++		    READ_ONCE(battmgr->xiaomi_bypass_last_usb_online) &&
++		    time_after(jiffies, READ_ONCE(battmgr->xiaomi_limit_last_eval) +
++				       msecs_to_jiffies(XM_LIMIT_EVAL_MIN_INTERVAL_MS))) {
++			if (READ_ONCE(battmgr->xiaomi_limit_poll_pending)) {
++				WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, false);
++				mod_delayed_work(system_percpu_wq, &battmgr->xiaomi_bypass_work,
++						 msecs_to_jiffies(XM_BYPASS_SYNC_RETRY_MS));
++			} else {
++				schedule_delayed_work(&battmgr->xiaomi_bypass_work,
++						      msecs_to_jiffies(XM_BYPASS_SYNC_RETRY_MS));
++			}
++		}
+ 		break;
+ 	case NOTIF_USB_PROPERTY:
+ 		power_supply_changed(battmgr->usb_psy);
++		if (battmgr->variant == XIAOMI_BATTMGR_SM8550) {
++			if (READ_ONCE(battmgr->xiaomi_limit_poll_pending)) {
++				WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, false);
++				mod_delayed_work(system_percpu_wq, &battmgr->xiaomi_bypass_work,
++						 msecs_to_jiffies(XM_BYPASS_REAPPLY_DELAY_MS));
++			} else {
++				schedule_delayed_work(&battmgr->xiaomi_bypass_work,
++						      msecs_to_jiffies(XM_BYPASS_REAPPLY_DELAY_MS));
++			}
++		}
+ 		break;
+ 	case NOTIF_WLS_PROPERTY:
+ 		power_supply_changed(battmgr->wls_psy);
+@@ -2283,6 +2996,8 @@ static void qcom_battmgr_sm8350_callback(struct qcom_battmgr *battmgr,
+ 		switch (property) {
+ 		case USB_ONLINE:
+ 			battmgr->usb.online = le32_to_cpu(resp->intval.value);
++			if (!battmgr->usb.online)
++				WRITE_ONCE(battmgr->xiaomi_bypass_last_usb_online, false);
+ 			break;
+ 		case USB_VOLT_NOW:
+ 			battmgr->usb.voltage_now = le32_to_cpu(resp->intval.value);
+@@ -2384,17 +3099,32 @@ static void qcom_battmgr_enable_worker(struct work_struct *work)
+ 	ret = qcom_battmgr_request(battmgr, &req, sizeof(req));
+ 	if (ret)
+ 		dev_err(battmgr->dev, "failed to request power notifications\n");
++
++	if (battmgr->variant == XIAOMI_BATTMGR_SM8550) {
++		mutex_lock(&battmgr->xiaomi_charge_lock);
++		WRITE_ONCE(battmgr->xiaomi_suspend_battery_active, false);
++		WRITE_ONCE(battmgr->xiaomi_smart_chg_active, false);
++		WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, false);
++		battmgr->xiaomi_full_zero_since = 0;
++		battmgr->xiaomi_smart_chg_val = 0;
++		battmgr->xiaomi_bypass_pending_reapply = true;
++		battmgr->xiaomi_bypass_retries = 0;
++		mod_delayed_work(system_percpu_wq, &battmgr->xiaomi_bypass_work,
++				 msecs_to_jiffies(XM_BYPASS_SYNC_RETRY_MS));
++		mutex_unlock(&battmgr->xiaomi_charge_lock);
++	}
+ }
+ 
+ static void qcom_battmgr_pdr_notify(void *priv, int state)
+ {
+ 	struct qcom_battmgr *battmgr = priv;
+ 
+-	if (state == SERVREG_SERVICE_STATE_UP) {
+-		battmgr->service_up = true;
++	if (state == SERVREG_SERVICE_STATE_UP && !READ_ONCE(battmgr->removing)) {
++		WRITE_ONCE(battmgr->service_up, true);
+ 		schedule_work(&battmgr->enable_work);
+ 	} else {
+-		battmgr->service_up = false;
++		WRITE_ONCE(battmgr->service_up, false);
++		cancel_delayed_work(&battmgr->xiaomi_bypass_work);
+ 	}
+ }
+ 
+@@ -2439,6 +3169,7 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 	psy_cfg_supply.num_supplicants = 1;
+ 
+ 	mutex_init(&battmgr->lock);
++	mutex_init(&battmgr->xiaomi_charge_lock);
+ 	init_completion(&battmgr->ack);
+ 
+ 	match = of_match_device(qcom_battmgr_of_variants, dev->parent);
+@@ -2447,10 +3178,22 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 	else
+ 		battmgr->variant = QCOM_BATTMGR_SM8350;
+ 
+-	ret = qcom_battmgr_charge_control_thresholds_init(battmgr);
+-	if (ret < 0)
+-		return dev_err_probe(dev, ret,
+-				     "failed to init battery charge control thresholds\n");
++	if (battmgr->variant == XIAOMI_BATTMGR_SM8550) {
++		battmgr->xiaomi_charge_behaviour = POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
++		battmgr->info.charge_ctrl_end = XM_CHARGE_CTRL_END_MAX;
++		battmgr->xiaomi_limit_last_eval =
++			jiffies - msecs_to_jiffies(XM_LIMIT_EVAL_MIN_INTERVAL_MS);
++	} else {
++		ret = qcom_battmgr_charge_control_thresholds_init(battmgr);
++		if (ret < 0)
++			return dev_err_probe(dev, ret,
++					     "failed to init battery charge control thresholds\n");
++	}
++
++	ret = devm_delayed_work_autocancel(dev, &battmgr->xiaomi_bypass_work,
++					   qcom_battmgr_xiaomi_bypass_worker);
++	if (ret)
++		return ret;
+ 
+ 	if (battmgr->variant == XIAOMI_BATTMGR_SM8550) {
+ 		ret = devm_device_add_group(dev, &qcom_battmgr_xiaomi_attr_group);
+@@ -2494,8 +3237,9 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 			return dev_err_probe(dev, PTR_ERR(battmgr->wls_psy),
+ 					     "failed to register wireless charing power supply\n");
+ 	} else {
+-		if (battmgr->variant == QCOM_BATTMGR_SM8550 ||
+-		    battmgr->variant == XIAOMI_BATTMGR_SM8550)
++		if (battmgr->variant == XIAOMI_BATTMGR_SM8550)
++			psy_desc = &xiaomi_sm8550_bat_psy_desc;
++		else if (battmgr->variant == QCOM_BATTMGR_SM8550)
+ 			psy_desc = &sm8550_bat_psy_desc;
+ 		else
+ 			psy_desc = &sm8350_bat_psy_desc;
+@@ -2530,9 +3274,79 @@ static int qcom_battmgr_probe(struct auxiliary_device *adev,
+ 
+ 	pmic_glink_client_register(battmgr->client);
+ 
++	ret = devm_add_action_or_reset(dev, qcom_battmgr_stop_service, battmgr);
++	if (ret)
++		return ret;
++
++	if (battmgr->variant == XIAOMI_BATTMGR_SM8550) {
++		ret = devm_add_action_or_reset(dev, qcom_battmgr_xiaomi_cleanup_charge_state,
++					       battmgr);
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
++static void qcom_battmgr_shutdown(struct auxiliary_device *adev)
++{
++	struct qcom_battmgr *battmgr = dev_get_drvdata(&adev->dev);
++
++	if (battmgr && battmgr->variant == XIAOMI_BATTMGR_SM8550)
++		qcom_battmgr_xiaomi_reset_charge_state(battmgr);
++}
++
++static int qcom_battmgr_suspend(struct device *dev)
++{
++	struct qcom_battmgr *battmgr = dev_get_drvdata(dev);
++	int ret;
++
++	if (battmgr->variant != XIAOMI_BATTMGR_SM8550)
++		return 0;
++
++	cancel_delayed_work_sync(&battmgr->xiaomi_bypass_work);
++
++	mutex_lock(&battmgr->xiaomi_charge_lock);
++	WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, false);
++	battmgr->xiaomi_suspended = true;
++	if (READ_ONCE(battmgr->service_up) &&
++	    (battmgr->xiaomi_charge_behaviour ==
++	     POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE_AWAKE ||
++	     qcom_battmgr_xiaomi_limit_monitored_locked(battmgr))) {
++		ret = qcom_battmgr_xiaomi_apply_charge_state_locked(battmgr, false);
++		if (ret < 0)
++			dev_warn(battmgr->dev,
++				 "failed to update Xiaomi charge state on suspend (%d)\n", ret);
++	}
++	mutex_unlock(&battmgr->xiaomi_charge_lock);
++
++	return 0;
++}
++
++static int qcom_battmgr_resume(struct device *dev)
++{
++	struct qcom_battmgr *battmgr = dev_get_drvdata(dev);
++
++	if (battmgr->variant != XIAOMI_BATTMGR_SM8550)
++		return 0;
++
++	mutex_lock(&battmgr->xiaomi_charge_lock);
++	battmgr->xiaomi_suspended = false;
++	WRITE_ONCE(battmgr->xiaomi_limit_poll_pending, false);
++	battmgr->xiaomi_full_zero_since = 0;
++	battmgr->xiaomi_bypass_pending_reapply = true;
++	battmgr->xiaomi_bypass_retries = 0;
++	if (READ_ONCE(battmgr->service_up))
++		mod_delayed_work(system_percpu_wq, &battmgr->xiaomi_bypass_work,
++				 msecs_to_jiffies(XM_BYPASS_SYNC_RETRY_MS));
++	mutex_unlock(&battmgr->xiaomi_charge_lock);
++
+ 	return 0;
+ }
+ 
++static DEFINE_SIMPLE_DEV_PM_OPS(qcom_battmgr_pm_ops,
++				qcom_battmgr_suspend, qcom_battmgr_resume);
++
+ static const struct auxiliary_device_id qcom_battmgr_id_table[] = {
+ 	{ .name = "pmic_glink.power-supply", },
+ 	{},
+@@ -2542,7 +3356,11 @@ MODULE_DEVICE_TABLE(auxiliary, qcom_battmgr_id_table);
+ static struct auxiliary_driver qcom_battmgr_driver = {
+ 	.name = "pmic_glink_power_supply",
+ 	.probe = qcom_battmgr_probe,
++	.shutdown = qcom_battmgr_shutdown,
+ 	.id_table = qcom_battmgr_id_table,
++	.driver = {
++		.pm = pm_sleep_ptr(&qcom_battmgr_pm_ops),
++	},
+ };
+ 
+ module_auxiliary_driver(qcom_battmgr_driver);
