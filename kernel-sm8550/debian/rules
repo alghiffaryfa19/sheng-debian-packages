@@ -1,12 +1,14 @@
 #!/usr/bin/make -f
-KERNEL_VER = 7.3.4
+KERNEL_VER ?= $(shell cat .kernel_ver)
 DEVICE_NAME = sheng
-V4L2LOOPBACK_VER = 0.15.4
 IMG_DIR = $(CURDIR)/debian/linux-image-sm8550
 HDR_DIR = $(CURDIR)/debian/linux-headers-sm8550
 
 %:
 	dh $@
+
+override_dh_auto_clean:
+	# Do not run kernel's distclean, which deletes debian/ and .config
 
 override_dh_auto_configure:
 	# Config is prepared in build step via olddefconfig
@@ -17,7 +19,7 @@ override_dh_auto_build:
 	make ARCH=arm64 CC="ccache clang" LLVM=1 LOCALVERSION="$$LOCALVERSION_FULL" \
 		-j$$(nproc) Image modules dtbs; \
 	make -C "$(CURDIR)" \
-		M="$(CURDIR)/../v4l2loopback-$(V4L2LOOPBACK_VER)" \
+		M="$(CURDIR)/../v4l2loopback" \
 		ARCH=arm64 CC="ccache clang" LLVM=1 \
 		LOCALVERSION="$$LOCALVERSION_FULL" modules; \
 	printf '%s%s\n' "$(KERNEL_VER)" "$$LOCALVERSION_FULL" > debian/kernel-version
@@ -29,7 +31,7 @@ override_dh_auto_install:
 		INSTALL_MOD_PATH="$(IMG_DIR)/usr" modules_install; \
 	rm -rf "$(IMG_DIR)/usr/lib/modules/$$KERNEL_RELEASE/build" \
 		"$(IMG_DIR)/usr/lib/modules/$$KERNEL_RELEASE/source"; \
-	install -Dm644 "$(CURDIR)/../v4l2loopback-$(V4L2LOOPBACK_VER)/v4l2loopback.ko" \
+	install -Dm644 "$(CURDIR)/../v4l2loopback/v4l2loopback.ko" \
 		"$(IMG_DIR)/usr/lib/modules/$$KERNEL_RELEASE/extra/v4l2loopback.ko"; \
 	zstd -q --rm "$(IMG_DIR)/usr/lib/modules/$$KERNEL_RELEASE/extra/v4l2loopback.ko"; \
 	install -Dm644 arch/arm64/boot/Image "$(IMG_DIR)/boot/vmlinuz-$$KERNEL_RELEASE"; \

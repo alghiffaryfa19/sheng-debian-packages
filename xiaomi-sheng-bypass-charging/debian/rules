@@ -1,0 +1,17 @@
+#!/usr/bin/make -f
+DESTDIR = $(CURDIR)/debian/xiaomi-sheng-bypass-charging
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	# Python/script package, nothing to clean
+
+override_dh_auto_build:
+	# Python/script package, nothing to compile
+
+override_dh_auto_install:
+	./scripts/install-local.sh --install --destdir "$(DESTDIR)" --no-systemd
+
+override_dh_installsystemd:
+	dh_installsystemd --no-start

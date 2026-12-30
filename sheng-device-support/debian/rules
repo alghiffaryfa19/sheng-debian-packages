@@ -1,72 +1,52 @@
 #!/usr/bin/make -f
-KEYBOARD_VERSION = 0.2.0
-THP_VERSION = 0.3.9
-CHARGER_VERSION = 0.20
-DEVAUTH_COMMIT = bac03b5bcfefa1467ebad490edd910a6cef8a207
-BACKLIGHT_COMMIT = a79b59f0f3772b98c9208c66c5e1ac8feaa8c24d
-CAMERA_VERSION = 0.1.2
 DESTDIR = $(CURDIR)/debian/sheng-device-support
 
 %:
 	dh $@
 
+override_dh_auto_clean:
+	# Multi-component package, unpacked fresh on each build
+
 override_dh_auto_configure:
 	# Multi-component package, no top-level configure
 
 override_dh_auto_build:
-	$(MAKE) -j$(shell nproc) -C xiaomi-sheng-keyboard-helper-$(KEYBOARD_VERSION) CC="$${CC:-gcc}"
-	$(MAKE) -j$(shell nproc) -C sheng_devauth-$(DEVAUTH_COMMIT) CC="$${CC:-gcc}"
-	$(MAKE) -j$(shell nproc) -C xiaomi-sheng-thp-$(THP_VERSION) CXX="$${CXX:-g++}"
-	$(MAKE) -j$(shell nproc) -C sheng-camera-$(CAMERA_VERSION) CFLAGS="-O2 -g"
+	$(MAKE) -j$(shell nproc) -C devauth CC="$${CC:-gcc}"
+	$(MAKE) -j$(shell nproc) -C thp CXX="$${CXX:-g++}"
+	$(MAKE) -j$(shell nproc) -C sheng-camera CFLAGS="-O2 -g"
 
 override_dh_auto_install:
 	mkdir -p $(DESTDIR)/usr
 	cp -a usr/* $(DESTDIR)/usr/
-	install -Dm755 xiaomi-sheng-keyboard-helper-$(KEYBOARD_VERSION)/build/xiaomi-sheng-keyboard-helper \
-		$(DESTDIR)/usr/libexec/xiaomi-sheng-keyboard-helper
-	install -Dm644 xiaomi-sheng-keyboard-helper-$(KEYBOARD_VERSION)/systemd/xiaomi-sheng-keyboard-helper-angle.service \
-		$(DESTDIR)/usr/lib/systemd/system/xiaomi-sheng-keyboard-helper-angle.service
-	printf '\n[Install]\nWantedBy=multi-user.target\n' >> \
-		$(DESTDIR)/usr/lib/systemd/system/xiaomi-sheng-keyboard-helper-angle.service
-	install -Dm644 xiaomi-sheng-keyboard-helper-$(KEYBOARD_VERSION)/systemd-user/xiaomi-sheng-keyboard-helper-micmute.service \
-		$(DESTDIR)/usr/lib/systemd/user/xiaomi-sheng-keyboard-helper-micmute.service
-	sed -i '/^\[Service\]/a Environment=LC_ALL=C LANG=C' \
-		$(DESTDIR)/usr/lib/systemd/user/xiaomi-sheng-keyboard-helper-micmute.service
-	install -Dm644 xiaomi-sheng-keyboard-helper-$(KEYBOARD_VERSION)/udev/90-xiaomi-sheng-keyboard-helper.rules \
-		$(DESTDIR)/usr/lib/udev/rules.d/90-xiaomi-sheng-keyboard-helper.rules
-	install -Dm755 sheng_devauth-$(DEVAUTH_COMMIT)/xiaomi_devauth \
+	install -Dm755 devauth/xiaomi_devauth \
 		$(DESTDIR)/usr/bin/xiaomi_devauth
-	install -Dm755 xiaomi-charger-mode-$(CHARGER_VERSION)/xiaomi-charger-mode \
-		$(DESTDIR)/usr/libexec/xiaomi-charger-mode
-	install -Dm644 xiaomi-charger-mode-$(CHARGER_VERSION)/xiaomi-charger-mode.service \
-		$(DESTDIR)/usr/lib/systemd/system/xiaomi-charger-mode.service
-	install -Dm755 xiaomi-sheng-thp-$(THP_VERSION)/build/xiaomi-sheng-thp \
+	install -Dm755 thp/build/xiaomi-sheng-thp \
 		$(DESTDIR)/usr/libexec/xiaomi-sheng-thp/xiaomi-sheng-thp
-	install -Dm644 xiaomi-sheng-thp-$(THP_VERSION)/systemd/xiaomi-sheng-thp.service \
+	install -Dm644 thp/systemd/xiaomi-sheng-thp.service \
 		$(DESTDIR)/usr/lib/systemd/system/xiaomi-sheng-thp.service
-	install -Dm755 xiaomi-sheng-keyboard-backlight-$(BACKLIGHT_COMMIT)/kbd-backlight \
+	install -Dm755 backlight/kbd-backlight \
 		$(DESTDIR)/usr/bin/kbd-backlight
-	install -Dm755 xiaomi-sheng-keyboard-backlight-$(BACKLIGHT_COMMIT)/kbd-backlight-sync \
+	install -Dm755 backlight/kbd-backlight-sync \
 		$(DESTDIR)/usr/libexec/kbd-backlight-sync
-	install -Dm755 xiaomi-sheng-keyboard-backlight-$(BACKLIGHT_COMMIT)/kbd-backlight-udev \
+	install -Dm755 backlight/kbd-backlight-udev \
 		$(DESTDIR)/usr/libexec/kbd-backlight-udev
-	install -Dm644 xiaomi-sheng-keyboard-backlight-$(BACKLIGHT_COMMIT)/kbd-backlight-sync.conf \
+	install -Dm644 backlight/kbd-backlight-sync.conf \
 		$(DESTDIR)/etc/kbd-backlight-sync.conf
-	install -Dm644 xiaomi-sheng-keyboard-backlight-$(BACKLIGHT_COMMIT)/kbd-backlight-sync.service \
+	install -Dm644 backlight/kbd-backlight-sync.service \
 		$(DESTDIR)/usr/lib/systemd/user/kbd-backlight-sync.service
-	install -Dm644 xiaomi-sheng-keyboard-backlight-$(BACKLIGHT_COMMIT)/90-kbd-backlight.rules \
+	install -Dm644 backlight/90-kbd-backlight.rules \
 		$(DESTDIR)/usr/lib/udev/rules.d/90-kbd-backlight.rules
 	install -Dm440 etc/sudoers.d/zz-sheng-backlight \
 		$(DESTDIR)/etc/sudoers.d/zz-sheng-backlight
-	install -Dm755 sheng-camera-$(CAMERA_VERSION)/sheng-camera \
+	install -Dm755 sheng-camera/sheng-camera \
 		$(DESTDIR)/usr/libexec/sheng-camera
-	install -Dm644 sheng-camera-$(CAMERA_VERSION)/udev/72-sheng-camera.rules \
+	install -Dm644 sheng-camera/udev/72-sheng-camera.rules \
 		$(DESTDIR)/usr/lib/udev/rules.d/72-sheng-camera.rules
-	install -Dm644 sheng-camera-$(CAMERA_VERSION)/systemd/sheng-camera@.service \
+	install -Dm644 sheng-camera/systemd/sheng-camera@.service \
 		$(DESTDIR)/usr/lib/systemd/system/sheng-camera@.service
-	install -Dm644 sheng-camera-$(CAMERA_VERSION)/modprobe/sheng-camera.conf \
+	install -Dm644 sheng-camera/modprobe/sheng-camera.conf \
 		$(DESTDIR)/usr/lib/modprobe.d/sheng-camera.conf
-	install -Dm644 sheng-camera-$(CAMERA_VERSION)/wireplumber/50-sheng-camera.conf \
+	install -Dm644 sheng-camera/wireplumber/50-sheng-camera.conf \
 		$(DESTDIR)/etc/wireplumber/wireplumber.conf.d/50-sheng-camera.conf
 	install -d -m0755 $(DESTDIR)/var/lib/kbd-backlight
 	mkdir -p $(DESTDIR)/usr/lib/firmware/ath12k/WCN7850/hw2.0

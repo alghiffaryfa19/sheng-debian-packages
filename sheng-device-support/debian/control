@@ -18,6 +18,8 @@ Package: sheng-device-support
 Architecture: arm64
 Depends: systemd,
          xiaomi-sheng-firmware,
+         xiaomi-sheng-keyboard-helper,
+         xiaomi-charger-mode,
          acl,
          sheng-sensors,
          xiaomi-sheng-fingerprint,
@@ -31,9 +33,8 @@ Depends: systemd,
          gstreamer1.0-plugins-good,
          ${shlibs:Depends},
          ${misc:Depends}
-Recommends: xiaomi-mipps-auth, qbootctl
+Recommends: xiaomi-mipps-auth, xiaomi-sheng-bypass-charging, qbootctl
 Description: Device support services and configuration for Xiaomi Pad 6S Pro
- System configuration, keyboard authentication, fold-angle input control,
- microphone mute indication, keyboard backlight control and brightness
- synchronization, charger-mode boot handling, touchscreen processing and the
- libcamera to v4l2loopback camera bridge for Xiaomi Pad 6S Pro (sheng).
+ System configuration, keyboard authentication, keyboard backlight control and
+ brightness synchronization, touchscreen processing and the libcamera to
+ v4l2loopback camera bridge for Xiaomi Pad 6S Pro (sheng).

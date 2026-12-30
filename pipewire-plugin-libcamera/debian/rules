@@ -6,6 +6,9 @@ CXX ?= g++
 %:
 	dh $@
 
+override_dh_auto_clean:
+	# Standalone SPA plugin build; do not run top-level PipeWire clean
+
 override_dh_auto_configure:
 	# Standalone SPA plugin build
 

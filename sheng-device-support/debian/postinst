@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-SUPPORT_UNITS="mnt-persist.mount sheng-wlan.service bootmac-fix-bluetooth.service sheng-suspend-tuning.service sheng-devauth.service xiaomi-charger-mode.service xiaomi-sheng-thp.service xiaomi-sheng-keyboard-helper-angle.service"
+SUPPORT_UNITS="mnt-persist.mount sheng-wlan.service bootmac-fix-bluetooth.service sheng-suspend-tuning.service sheng-devauth.service xiaomi-sheng-thp.service"
 
 if [ "$1" = "configure" ]; then
     if [ ! -e /var/lib/kbd-backlight/brightness ] && [ -r /etc/kbd-backlight ]; then

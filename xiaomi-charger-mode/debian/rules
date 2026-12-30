@@ -1,0 +1,18 @@
+#!/usr/bin/make -f
+DESTDIR = $(CURDIR)/debian/xiaomi-charger-mode
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	# Script package, nothing to clean
+
+override_dh_auto_build:
+	# Script package, nothing to compile
+
+override_dh_auto_install:
+	install -Dm755 xiaomi-charger-mode $(DESTDIR)/usr/libexec/xiaomi-charger-mode
+	install -Dm644 xiaomi-charger-mode.service $(DESTDIR)/usr/lib/systemd/system/xiaomi-charger-mode.service
+
+override_dh_installsystemd:
+	dh_installsystemd --no-start

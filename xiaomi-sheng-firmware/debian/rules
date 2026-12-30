@@ -4,6 +4,9 @@ FW_DIR = debian/xiaomi-sheng-firmware/usr/lib/firmware
 %:
 	dh $@
 
+override_dh_auto_clean:
+	# Firmware binaries, nothing to clean
+
 override_dh_auto_build:
 	# Firmware binaries, nothing to compile
 

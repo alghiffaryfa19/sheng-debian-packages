@@ -1,0 +1,5 @@
+xiaomi-charger-mode (0.20-1) unstable; urgency=medium
+
+  * Standalone Debian package for xiaomi-charger-mode.
+
+ -- Sheng Packaging <packaging@sheng.local>  Wed, 30 Dec 2026 12:35:00 +0700

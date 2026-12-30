@@ -1,0 +1,5 @@
+{
+  "local": true,
+  "upstream": "https://github.com/map220v/alsa-ucm-conf",
+  "version": "1.0"
+}

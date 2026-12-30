@@ -1,0 +1,14 @@
+{
+  "repo": "https://github.com/ianchb/sm8550-mainline",
+  "ref": "7.3.4",
+  "version": "7.3.4",
+  "kernel_suffix": "-probe-fixes4",
+  "config_url": "https://github.com/ianchb/sm8550-mainline/releases/download/7.3.4/sm8550.config",
+  "sources": {
+    "v4l2loopback": {
+      "repo": "https://github.com/umlaeute/v4l2loopback",
+      "ref": "v0.15.4",
+      "version": "0.15.4"
+    }
+  }
+}

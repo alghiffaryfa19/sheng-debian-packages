@@ -39,3 +39,6 @@ override_dh_strip:
 	src/ipa/ipa-sign-install.sh \
 		$(BUILD_DIR)/src/ipa-priv-key.pem \
 		debian/libcamera-ipa/usr/lib/$(DEB_HOST_MULTIARCH)/libcamera/ipa/ipa_*.so
+
+override_dh_missing:
+	dh_missing --list-missing

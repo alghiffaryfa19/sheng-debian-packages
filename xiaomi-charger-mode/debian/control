@@ -1,0 +1,13 @@
+Source: xiaomi-charger-mode
+Section: utils
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://github.com/ianchb/xiaomi-charger-mode
+
+Package: xiaomi-charger-mode
+Architecture: all
+Depends: systemd, ${misc:Depends}
+Description: Charger-mode boot handling for Xiaomi Pad 6S Pro
+ Handles offline charger-mode boot state for Xiaomi Pad 6S Pro (sheng).

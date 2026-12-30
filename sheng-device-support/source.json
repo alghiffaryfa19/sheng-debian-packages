@@ -1,0 +1,24 @@
+{
+  "local": true,
+  "version": "1",
+  "sources": {
+    "devauth": {
+      "repo": "https://github.com/ianchb/sheng_devauth",
+      "ref": "bac03b5bcfefa1467ebad490edd910a6cef8a207"
+    },
+    "thp": {
+      "repo": "https://github.com/ianchb/xiaomi-sheng-thp",
+      "ref": "v0.3.9",
+      "version": "0.3.9"
+    },
+    "backlight": {
+      "repo": "https://github.com/slhssb/xiaomi-sheng-keyboard-backlight",
+      "ref": "a79b59f0f3772b98c9208c66c5e1ac8feaa8c24d"
+    },
+    "sheng-camera": {
+      "repo": "https://github.com/mumuxiao722/sheng-camera",
+      "ref": "v0.1.2",
+      "version": "0.1.2"
+    }
+  }
+}

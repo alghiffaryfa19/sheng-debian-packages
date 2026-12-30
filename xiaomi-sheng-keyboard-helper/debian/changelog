@@ -1,0 +1,5 @@
+xiaomi-sheng-keyboard-helper (0.2.0-1) unstable; urgency=medium
+
+  * Standalone Debian package for xiaomi-sheng-keyboard-helper.
+
+ -- Sheng Packaging <packaging@sheng.local>  Wed, 30 Dec 2026 12:35:00 +0700

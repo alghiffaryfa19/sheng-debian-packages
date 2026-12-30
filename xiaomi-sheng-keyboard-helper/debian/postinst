@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl enable xiaomi-sheng-keyboard-helper-angle.service || true
+    fi
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload || true
+    fi
+fi
+
+#DEBHELPER#

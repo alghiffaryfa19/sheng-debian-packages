@@ -6,6 +6,9 @@ DESTDIR := $(CURDIR)/debian/xiaomi-sheng-fingerprint
 %:
 	dh $@
 
+override_dh_auto_clean:
+	rm -rf "$(FP_BUILD)"
+
 override_dh_auto_configure:
 	sha256sum -c prebuilt/aarch64/SHA256SUMS
 
@@ -40,7 +43,7 @@ override_dh_auto_build:
 	install -m 0644 "$(FP_BUILD)/libfpc1553-qtee.so" "$(FP_BUILD)/backend/"
 	install -m 0644 backend/include/*.h "$(FP_BUILD)/backend/"
 	mkdir -p "$(FP_BUILD)/src"
-	tar -xf libfprint-src.tar.gz -C "$(FP_BUILD)/src" --strip-components=1
+	cp -a "$(CURDIR)/../libfprint/." "$(FP_BUILD)/src/"
 	cd "$(FP_BUILD)/src" && patch -p1 < "$(CURDIR)/patches/libfprint/0001-libfprint-add-fpc1553.patch"
 	install -d -m 0755 "$(FP_BUILD)/vendor/QCBOR-1.6/inc"
 	cp -R "$(CURDIR)/third_party/QCBOR/inc/." "$(FP_BUILD)/vendor/QCBOR-1.6/inc/"

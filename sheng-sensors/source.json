@@ -1,0 +1,5 @@
+{
+  "local": true,
+  "upstream": "https://github.com/ianchb/sm8550-mainline",
+  "version": "20240917"
+}

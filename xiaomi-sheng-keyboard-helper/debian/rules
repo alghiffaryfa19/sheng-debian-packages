@@ -1,0 +1,31 @@
+#!/usr/bin/make -f
+DESTDIR = $(CURDIR)/debian/xiaomi-sheng-keyboard-helper
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	# Unpacked fresh on each build
+
+override_dh_auto_configure:
+	# Plain Makefile project
+
+override_dh_auto_build:
+	$(MAKE) -j$(shell nproc) CC="$${CC:-gcc}"
+
+override_dh_auto_install:
+	install -Dm755 build/xiaomi-sheng-keyboard-helper \
+		$(DESTDIR)/usr/libexec/xiaomi-sheng-keyboard-helper
+	install -Dm644 systemd/xiaomi-sheng-keyboard-helper-angle.service \
+		$(DESTDIR)/usr/lib/systemd/system/xiaomi-sheng-keyboard-helper-angle.service
+	printf '\n[Install]\nWantedBy=multi-user.target\n' >> \
+		$(DESTDIR)/usr/lib/systemd/system/xiaomi-sheng-keyboard-helper-angle.service
+	install -Dm644 systemd-user/xiaomi-sheng-keyboard-helper-micmute.service \
+		$(DESTDIR)/usr/lib/systemd/user/xiaomi-sheng-keyboard-helper-micmute.service
+	sed -i '/^\[Service\]/a Environment=LC_ALL=C LANG=C' \
+		$(DESTDIR)/usr/lib/systemd/user/xiaomi-sheng-keyboard-helper-micmute.service
+	install -Dm644 udev/90-xiaomi-sheng-keyboard-helper.rules \
+		$(DESTDIR)/usr/lib/udev/rules.d/90-xiaomi-sheng-keyboard-helper.rules
+
+override_dh_installsystemd:
+	dh_installsystemd --no-start

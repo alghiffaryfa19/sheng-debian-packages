@@ -1,0 +1,12 @@
+{
+  "repo": "https://github.com/ianchb/xiaomi-sheng-fingerprint",
+  "ref": "v0.1.4",
+  "version": "0.1.4",
+  "sources": {
+    "libfprint": {
+      "repo": "https://gitlab.freedesktop.org/libfprint/libfprint",
+      "ref": "v1.94.10",
+      "version": "1.94.10"
+    }
+  }
+}

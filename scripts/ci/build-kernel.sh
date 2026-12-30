@@ -4,6 +4,9 @@ set -euo pipefail
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$repo_root"
 
+# shellcheck source=scripts/ci/source-helper.sh
+source "$repo_root/scripts/ci/source-helper.sh"
+
 export DEBIAN_FRONTEND=noninteractive
 export CCACHE_DIR="${CCACHE_DIR:-$repo_root/.ccache}"
 export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-2G}"
@@ -11,12 +14,8 @@ export CCACHE_SLOPPINESS="file_macro,locale,time_macros"
 export CCACHE_NOHASHDIR="true"
 export DEB_BUILD_OPTIONS="nocheck noddebs parallel=$(nproc)"
 
-KERNEL_VER="7.3.4"
-KERNEL_TAG="7.3.4"
+cfg="$repo_root/kernel-sm8550/source.json"
 PLATFORM_NAME="sm8550"
-V4L2LOOPBACK_VER="0.15.4"
-KERNEL_SUFFIX="-probe-fixes4"
-KERNEL_URL="https://github.com/ianchb/sm8550-mainline"
 
 work_dir="$repo_root/build/kernel"
 out_dir="$repo_root/out"
@@ -25,24 +24,24 @@ mkdir -p "$work_dir" "$out_dir" "$CCACHE_DIR"
 
 apt-get update
 apt-get install -y --no-install-recommends \
-    debhelper dpkg-dev devscripts fakeroot \
+    debhelper dpkg-dev devscripts fakeroot jq \
     curl ca-certificates git patch ccache tar xz-utils bzip2 zstd
 
-download() {
-    local url=$1
-    local dest=$2
-    curl -fsSL --retry 3 --retry-delay 5 -o "$dest" "$url"
-}
+KERNEL_URL=$(json_get "$cfg" '.repo')
+KERNEL_REF=$(json_get "$cfg" '.ref')
+KERNEL_VER=$(json_get "$cfg" '.version')
+KERNEL_SUFFIX=$(json_get "$cfg" '.kernel_suffix // ""')
+CONFIG_URL=$(json_get "$cfg" '.config_url')
+V4L2_REPO=$(json_get "$cfg" '.sources.v4l2loopback.repo')
+V4L2_REF=$(json_get "$cfg" '.sources.v4l2loopback.ref')
 
-download "${KERNEL_URL}/archive/${KERNEL_TAG}.tar.gz" "$work_dir/sm8550-mainline-${KERNEL_TAG}.tar.gz"
-download "${KERNEL_URL}/releases/download/${KERNEL_VER}/sm8550.config" "$work_dir/sm8550.config"
-download "https://github.com/umlaeute/v4l2loopback/archive/refs/tags/v${V4L2LOOPBACK_VER}.tar.gz" \
-    "$work_dir/v4l2loopback-${V4L2LOOPBACK_VER}.tar.gz"
+src_dir="$work_dir/src"
+fetch_git "$KERNEL_URL" "$KERNEL_REF" "$src_dir" 1
+commit_hash=$(git -C "$src_dir" rev-parse --short=7 HEAD)
+rm -rf "$src_dir/.git"
 
-tar -xzf "$work_dir/sm8550-mainline-${KERNEL_TAG}.tar.gz" -C "$work_dir"
-tar -xzf "$work_dir/v4l2loopback-${V4L2LOOPBACK_VER}.tar.gz" -C "$work_dir"
-
-src_dir="$work_dir/sm8550-mainline-${KERNEL_TAG}"
+fetch_git "$V4L2_REPO" "$V4L2_REF" "$work_dir/v4l2loopback" 0
+download "$CONFIG_URL" "$work_dir/sm8550.config"
 
 patches=(
     0001-media-iris-decode-order-output-and-64-capture-buffers.patch
@@ -74,10 +73,10 @@ for p in "${patches[@]}"; do
     patch -d "$src_dir" -p1 -F0 < "$repo_root/kernel-sm8550/$p"
 done
 
-commit_hash=$(git ls-remote "${KERNEL_URL}.git" "refs/tags/${KERNEL_TAG}" | awk '{print $1}' | cut -c1-7)
-echo "Tag ${KERNEL_TAG} commit: ${commit_hash}"
+echo "Kernel ref ${KERNEL_REF} commit: ${commit_hash}"
 localversion_full="-${PLATFORM_NAME}-g${commit_hash}${KERNEL_SUFFIX}"
 printf '%s\n' "$localversion_full" > "$src_dir/.lkv_suffix"
+printf '%s\n' "$KERNEL_VER" > "$src_dir/.kernel_ver"
 
 cp "$work_dir/sm8550.config" "$src_dir/.config"
 sed -i '/^CONFIG_LOCALVERSION=/d' "$src_dir/.config"

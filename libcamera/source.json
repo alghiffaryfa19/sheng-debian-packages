@@ -1,0 +1,11 @@
+{
+  "repo": "https://gitlab.freedesktop.org/camera/libcamera",
+  "ref": "v0.8.0",
+  "version": "0.8.0",
+  "extra_files": {
+    "qcam.desktop": "https://src.fedoraproject.org/rpms/libcamera/raw/rawhide/f/qcam.desktop",
+    "qcam.metainfo.xml": "https://src.fedoraproject.org/rpms/libcamera/raw/rawhide/f/qcam.metainfo.xml",
+    "70-libcamera.rules": "https://src.fedoraproject.org/rpms/libcamera/raw/rawhide/f/70-libcamera.rules",
+    "0001-optional-rpi-pisp.patch": "https://src.fedoraproject.org/rpms/libcamera/raw/rawhide/f/0001-optional-rpi-pisp.patch"
+  }
+}

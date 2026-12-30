@@ -1,0 +1,17 @@
+Source: xiaomi-sheng-bypass-charging
+Section: utils
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://github.com/wt-5783/xiaomi-sheng-bypass-charging
+
+Package: xiaomi-sheng-bypass-charging
+Architecture: all
+Depends: python3, systemd, udev, ${misc:Depends}
+Recommends: python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, python3-cairo, libnotify-bin, polkitd
+Description: Hardware bypass charging GUI, tray, watcher & CLI for Xiaomi Pad 6S Pro
+ Provides the sheng-bypass-charging CLI, GTK4/Libadwaita control center,
+ StatusNotifier top-bar tray with Wayland/Waydroid/Droidloom auto-bypass,
+ Polkit action, udev rules, default boot config, and systemd units for
+ Xiaomi Pad 6S Pro 12.4 (sheng).

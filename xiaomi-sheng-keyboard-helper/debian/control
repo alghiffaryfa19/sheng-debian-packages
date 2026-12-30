@@ -1,0 +1,19 @@
+Source: xiaomi-sheng-keyboard-helper
+Section: utils
+Priority: optional
+Maintainer: Sheng Packaging <packaging@sheng.local>
+Build-Depends: debhelper-compat (= 13),
+               gcc,
+               make,
+               pkgconf,
+               libglib2.0-dev,
+               libssc-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/ianchb/xiaomi-sheng-keyboard-helper
+
+Package: xiaomi-sheng-keyboard-helper
+Architecture: arm64
+Depends: systemd, pulseaudio-utils, libssc, ${shlibs:Depends}, ${misc:Depends}
+Description: Keyboard fold-angle and mic-mute helper for Xiaomi Pad 6S Pro
+ Handles keyboard cover fold-angle input inhibition and microphone mute LED
+ synchronization for Xiaomi Pad 6S Pro (sheng).
